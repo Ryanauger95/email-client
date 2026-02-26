@@ -1,0 +1,388 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// USER & AUTH
+// =============================================================================
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String?
+  avatarUrl    String?  @map("avatar_url")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  settings      UserSettings?
+  aiProfile     AiProfile?
+  llmConfigs    LlmConfiguration[]
+  emailAccounts EmailAccount[]
+  directReports DirectReport[]
+  delegations   Delegation[]
+  fileConnections FileConnection[]
+
+  @@map("users")
+}
+
+model UserSettings {
+  id             String   @id @default(cuid())
+  userId         String   @unique @map("user_id")
+  theme          String   @default("dark") // "dark" | "light" | "system"
+  timezone       String   @default("UTC")
+  defaultAccountId String? @map("default_account_id")
+  syncInterval   Int      @default(300000) @map("sync_interval") // ms, default 5 min
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+// =============================================================================
+// EMAIL ACCOUNTS (OAuth-linked)
+// =============================================================================
+
+model EmailAccount {
+  id            String    @id @default(cuid())
+  userId        String    @map("user_id")
+  provider      String    // "gmail" | "outlook"
+  email         String
+  displayName   String?   @map("display_name")
+  accessToken   String    @map("access_token") @db.Text
+  refreshToken  String?   @map("refresh_token") @db.Text
+  tokenExpiry   DateTime? @map("token_expiry")
+  scopes        String[]  // OAuth scopes granted
+  syncCursor    String?   @map("sync_cursor") @db.Text // Provider-specific (historyId, deltaLink)
+  lastSyncAt    DateTime? @map("last_sync_at")
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  threads EmailThread[]
+  emails  Email[]
+
+  @@unique([userId, email])
+  @@index([userId, isActive])
+  @@map("email_accounts")
+}
+
+// =============================================================================
+// EMAIL THREADS & MESSAGES
+// =============================================================================
+
+model EmailThread {
+  id               String    @id @default(cuid())
+  accountId        String    @map("account_id")
+  providerThreadId String    @map("provider_thread_id")
+  subject          String?
+  snippet          String?   @db.Text
+  participants     String[]  // All email addresses involved
+  messageCount     Int       @default(0) @map("message_count")
+  isRead           Boolean   @default(false) @map("is_read")
+  isStarred        Boolean   @default(false) @map("is_starred")
+  isArchived       Boolean   @default(false) @map("is_archived")
+  isDraft          Boolean   @default(false) @map("is_draft")
+  labels           String[]  // Provider labels (INBOX, SENT, etc.)
+  lastMessageAt    DateTime? @map("last_message_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  account        EmailAccount          @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  emails         Email[]
+  classification ThreadClassification?
+  delegations    Delegation[]
+
+  @@unique([accountId, providerThreadId])
+  @@index([accountId, lastMessageAt(sort: Desc)])
+  @@index([accountId, isArchived, lastMessageAt(sort: Desc)])
+  @@map("email_threads")
+}
+
+model Email {
+  id                String   @id @default(cuid())
+  threadId          String   @map("thread_id")
+  accountId         String   @map("account_id")
+  providerMessageId String   @map("provider_message_id")
+  from              String   // "Name <email>" format
+  fromEmail         String   @map("from_email") // Just the email address
+  fromName          String?  @map("from_name")
+  to                String[] // Array of "Name <email>"
+  cc                String[]
+  bcc               String[]
+  replyTo           String?  @map("reply_to")
+  subject           String?
+  bodyText          String?  @map("body_text") @db.Text
+  bodyHtml          String?  @map("body_html") @db.Text
+  snippet           String?  @db.Text
+  headers           Json?    // Raw headers for threading (In-Reply-To, References, Message-ID)
+  isRead            Boolean  @default(false) @map("is_read")
+  isInbound         Boolean  @default(true) @map("is_inbound")
+  isDraft           Boolean  @default(false) @map("is_draft")
+  hasAttachments    Boolean  @default(false) @map("has_attachments")
+  receivedAt        DateTime @map("received_at")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  thread      EmailThread       @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  account     EmailAccount      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  attachments EmailAttachment[]
+
+  @@unique([accountId, providerMessageId])
+  @@index([threadId, receivedAt(sort: Asc)])
+  @@index([accountId, receivedAt(sort: Desc)])
+  @@index([fromEmail])
+  @@map("emails")
+}
+
+model EmailAttachment {
+  id                     String   @id @default(cuid())
+  emailId                String   @map("email_id")
+  filename               String
+  mimeType               String   @map("mime_type")
+  size                   Int      // bytes
+  providerAttachmentId   String?  @map("provider_attachment_id")
+  contentId              String?  @map("content_id") // For inline attachments
+  isInline               Boolean  @default(false) @map("is_inline")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  email Email @relation(fields: [emailId], references: [id], onDelete: Cascade)
+
+  @@index([emailId])
+  @@map("email_attachments")
+}
+
+// =============================================================================
+// AI CLASSIFICATION
+// =============================================================================
+
+model ThreadClassification {
+  id              String    @id @default(cuid())
+  threadId        String    @unique @map("thread_id")
+  category        String    // "task" | "following" | "summary"
+  confidence      Float     // 0.0 - 1.0
+  reasoning       String?   @db.Text
+  suggestedAction String?   @map("suggested_action") // "reply" | "delegate" | null
+  suggestedDraft  String?   @map("suggested_draft") @db.Text
+  isCompleted     Boolean   @default(false) @map("is_completed")
+  completedAt     DateTime? @map("completed_at")
+  dismissedAt     DateTime? @map("dismissed_at") // User dismissed the classification
+  userOverride    String?   @map("user_override") // If user reclassified manually
+  modelUsed       String?   @map("model_used") // Which LLM model was used
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  thread EmailThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([category, isCompleted])
+  @@index([category, createdAt(sort: Desc)])
+  @@map("thread_classifications")
+}
+
+// =============================================================================
+// AI PROFILE
+// =============================================================================
+
+model AiProfile {
+  id              String    @id @default(cuid())
+  userId          String    @unique @map("user_id")
+  toneAnalysis    Json?     @map("tone_analysis")     // { formality, warmth, directness, humor }
+  writingPatterns Json?     @map("writing_patterns")   // { avgSentenceLength, paragraphStyle, greetings, closings }
+  commonPhrases   String[]  @map("common_phrases")
+  vocabulary      Json?     // { domainTerms, jargon, avoidedWords }
+  signatureStyle  String?   @map("signature_style") @db.Text // How they typically sign off
+  emailsAnalyzed  Int       @default(0) @map("emails_analyzed")
+  lastAnalyzedAt  DateTime? @map("last_analyzed_at")
+  status          String    @default("pending") // "pending" | "building" | "ready" | "stale"
+  profileVersion  Int       @default(1) @map("profile_version")
+  rawAnalysis     Json?     @map("raw_analysis") // Full LLM analysis output for debugging
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("ai_profiles")
+}
+
+// =============================================================================
+// LLM CONFIGURATION
+// =============================================================================
+
+model LlmConfiguration {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  provider  String   // "openai" | "anthropic" | "google"
+  apiKey    String   @map("api_key") @db.Text // Encrypted
+  model     String?  // Specific model override (e.g., "gpt-4o", "claude-sonnet-4-20250514")
+  isDefault Boolean  @default(false) @map("is_default")
+  isActive  Boolean  @default(true) @map("is_active")
+  lastUsedAt DateTime? @map("last_used_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider])
+  @@index([userId, isDefault])
+  @@map("llm_configurations")
+}
+
+// =============================================================================
+// DELEGATION
+// =============================================================================
+
+model DirectReport {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  name        String
+  email       String
+  role        String?  // e.g., "Marketing Manager", "Engineering Lead"
+  department  String?
+  description String?  @db.Text // Free-text description for AI matching
+  skills      String[] // Tags for better AI matching
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  delegations Delegation[]
+
+  @@unique([userId, email])
+  @@index([userId, isActive])
+  @@map("direct_reports")
+}
+
+model Delegation {
+  id             String    @id @default(cuid())
+  userId         String    @map("user_id")
+  threadId       String    @map("thread_id")
+  directReportId String    @map("direct_report_id")
+  status         String    @default("pending") // "pending" | "approved" | "sent" | "completed" | "cancelled"
+  draftSubject   String?   @map("draft_subject")
+  draftMessage   String?   @map("draft_message") @db.Text
+  aiReasoning    String?   @map("ai_reasoning") @db.Text // Why AI suggested this delegate
+  aiConfidence   Float?    @map("ai_confidence")
+  approvedAt     DateTime? @map("approved_at")
+  sentAt         DateTime? @map("sent_at")
+  completedAt    DateTime? @map("completed_at")
+  sentMessageId  String?   @map("sent_message_id") // Provider message ID of the sent delegation email
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  thread       EmailThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  directReport DirectReport @relation(fields: [directReportId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([threadId])
+  @@map("delegations")
+}
+
+// =============================================================================
+// FILE STORAGE INTEGRATION
+// =============================================================================
+
+model FileConnection {
+  id            String    @id @default(cuid())
+  userId        String    @map("user_id")
+  provider      String    // "google_drive" | "onedrive"
+  accountEmail  String?   @map("account_email") // Which account is connected
+  accessToken   String    @map("access_token") @db.Text // Encrypted
+  refreshToken  String?   @map("refresh_token") @db.Text // Encrypted
+  tokenExpiry   DateTime? @map("token_expiry")
+  rootFolderId  String?   @map("root_folder_id")
+  isActive      Boolean   @default(true) @map("is_active")
+  lastIndexedAt DateTime? @map("last_indexed_at")
+  indexStatus   String    @default("pending") @map("index_status") // "pending" | "indexing" | "ready" | "error"
+  totalFiles    Int       @default(0) @map("total_files")
+  totalFolders  Int       @default(0) @map("total_folders")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  files FileManifest[]
+
+  @@unique([userId, provider, accountEmail])
+  @@index([userId, isActive])
+  @@map("file_connections")
+}
+
+model FileManifest {
+  id             String    @id @default(cuid())
+  connectionId   String    @map("connection_id")
+  providerFileId String    @map("provider_file_id")
+  name           String
+  path           String    @db.Text // Full path like "/Finance/Reports/Q4.pdf"
+  mimeType       String?   @map("mime_type")
+  size           BigInt?
+  parentFolderId String?   @map("parent_folder_id")
+  isFolder       Boolean   @default(false) @map("is_folder")
+  lastModified   DateTime? @map("last_modified")
+  webViewLink    String?   @map("web_view_link") // Direct link to view in provider
+  downloadLink   String?   @map("download_link") // Direct download link
+  metadata       Json?     // Provider-specific metadata
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  connection FileConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, providerFileId])
+  @@index([connectionId, path])
+  @@index([connectionId, isFolder])
+  @@index([name]) // For file search by name
+  @@map("file_manifest")
+}
+
+// =============================================================================
+// BACKGROUND JOBS
+// =============================================================================
+
+model JobRecord {
+  id           String    @id @default(cuid())
+  type         String    // "email_sync" | "classify" | "profile_build" | "file_index"
+  status       String    @default("pending") // "pending" | "running" | "completed" | "failed" | "cancelled"
+  referenceId  String?   @map("reference_id") // ID of the related entity (accountId, userId, etc.)
+  referenceType String?  @map("reference_type") // "email_account" | "user" | "file_connection"
+  payload      Json?     // Job-specific input data
+  result       Json?     // Job output/result data
+  error        String?   @db.Text
+  progress     Float?    // 0.0 - 1.0 for progress tracking
+  attempts     Int       @default(0)
+  maxAttempts  Int       @default(3) @map("max_attempts")
+  scheduledFor DateTime  @default(now()) @map("scheduled_for")
+  startedAt    DateTime? @map("started_at")
+  completedAt  DateTime? @map("completed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([type, status])
+  @@index([status, scheduledFor])
+  @@index([referenceId, referenceType])
+  @@map("job_records")
+}
+
+// =============================================================================
+// AUDIT LOG (for tracking important actions)
+// =============================================================================
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  action    String   // "email_sent" | "delegation_approved" | "account_connected" | etc.
+  entity    String?  // "email" | "delegation" | "account" | etc.
+  entityId  String?  @map("entity_id")
+  metadata  Json?    // Action-specific details
+  ipAddress String?  @map("ip_address")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
