@@ -1,4 +1,4 @@
-import { EmailList } from "@/components/dashboard/email-list";
+import { InboxView } from "./inbox-view";
 
 export const metadata = {
   title: "Inbox - AI Email Client",
@@ -6,9 +6,11 @@ export const metadata = {
 
 export default function InboxPage() {
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Inbox</h1>
-      <EmailList />
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between pb-4">
+        <h1 className="text-2xl font-bold text-foreground">Inbox</h1>
+      </div>
+      <InboxView />
     </div>
   );
 }

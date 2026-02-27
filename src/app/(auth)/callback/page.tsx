@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 
-export default function OAuthCallbackPage() {
+function CallbackContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const [status, setStatus] = useState<"loading" | "error">("loading");
@@ -11,7 +11,6 @@ export default function OAuthCallbackPage() {
 
   useEffect(() => {
     const code = searchParams.get("code");
-    const state = searchParams.get("state");
     const errorParam = searchParams.get("error");
 
     if (errorParam) {
@@ -26,13 +25,11 @@ export default function OAuthCallbackPage() {
       return;
     }
 
-    // TODO: Send code and state to the backend API for token exchange
     async function handleCallback() {
       try {
-        const response = await fetch("/api/auth/oauth/callback", {
-          method: "GET",
-          headers: { "Content-Type": "application/json" },
-        });
+        const response = await fetch(
+          `/api/auth/oauth/callback?${searchParams.toString()}`,
+        );
 
         if (!response.ok) {
           throw new Error("OAuth callback failed");
@@ -51,7 +48,7 @@ export default function OAuthCallbackPage() {
   if (status === "error") {
     return (
       <div className="text-center">
-        <h1 className="text-2xl font-bold mb-4">Authentication Error</h1>
+        <h1 className="mb-4 text-2xl font-bold">Authentication Error</h1>
         <p className="text-muted-foreground">{error}</p>
       </div>
     );
@@ -59,8 +56,24 @@ export default function OAuthCallbackPage() {
 
   return (
     <div className="text-center">
-      <h1 className="text-2xl font-bold mb-4">Completing sign in...</h1>
-      <p className="text-muted-foreground">Please wait while we verify your credentials.</p>
+      <h1 className="mb-4 text-2xl font-bold">Completing sign in...</h1>
+      <p className="text-muted-foreground">
+        Please wait while we verify your credentials.
+      </p>
     </div>
+  );
+}
+
+export default function OAuthCallbackPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="text-center">
+          <p className="text-muted-foreground">Loading...</p>
+        </div>
+      }
+    >
+      <CallbackContent />
+    </Suspense>
   );
 }

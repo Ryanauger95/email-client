@@ -5,12 +5,9 @@
  */
 
 import { NextResponse } from "next/server";
-
-// TODO: Import clearSession
+import { clearSession } from "@/lib/auth/session";
 
 export async function POST() {
-  // TODO: Clear the session cookie
-  // TODO: Return success response
-
-  return NextResponse.json({ error: "Not implemented" }, { status: 501 });
+  await clearSession();
+  return NextResponse.json({ success: true });
 }

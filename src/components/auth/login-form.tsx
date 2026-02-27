@@ -34,10 +34,10 @@ export function LoginForm() {
 
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error || "Login failed");
+        throw new Error(data.error?.message || "Login failed");
       }
 
-      window.location.href = "/dashboard";
+      window.location.href = "/inbox";
     } catch (err) {
       setState((prev) => ({
         ...prev,

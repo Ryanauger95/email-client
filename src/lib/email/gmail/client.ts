@@ -5,13 +5,15 @@
  * email via Google OAuth2. Handles token refresh transparently.
  */
 
-import type { GmailMessage, GmailThread } from "./types";
+import type { GmailMessage, GmailThread, GmailHistoryListResponse } from "./types";
+import { ProviderError } from "@/lib/utils/errors";
+import { log } from "@/lib/utils/logger";
 
 /** OAuth2 configuration for Gmail */
 const GMAIL_OAUTH_CONFIG = {
-  clientId: process.env.GOOGLE_CLIENT_ID ?? "",
-  clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
-  redirectUri: process.env.GOOGLE_REDIRECT_URI ?? "",
+  clientId: process.env.GMAIL_CLIENT_ID ?? "",
+  clientSecret: process.env.GMAIL_CLIENT_SECRET ?? "",
+  redirectUri: process.env.GMAIL_REDIRECT_URI ?? "",
   scopes: [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.send",
@@ -61,24 +63,16 @@ export class GmailClient {
    * The user should be redirected to this URL to grant access.
    */
   static getAuthUrl(state?: string): string {
-    // TODO: Build the Google OAuth2 authorization URL with configured scopes
-    // TODO: Include access_type=offline for refresh token
-    // TODO: Include state parameter for CSRF protection
-    //
-    // Implementation:
-    //   const params = new URLSearchParams({
-    //     client_id: GMAIL_OAUTH_CONFIG.clientId,
-    //     redirect_uri: GMAIL_OAUTH_CONFIG.redirectUri,
-    //     response_type: "code",
-    //     scope: GMAIL_OAUTH_CONFIG.scopes.join(" "),
-    //     access_type: "offline",
-    //     prompt: "consent",
-    //     ...(state ? { state } : {}),
-    //   });
-    //   return `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
-
-    void state;
-    throw new Error("Not implemented: GmailClient.getAuthUrl");
+    const params = new URLSearchParams({
+      client_id: GMAIL_OAUTH_CONFIG.clientId,
+      redirect_uri: GMAIL_OAUTH_CONFIG.redirectUri,
+      response_type: "code",
+      scope: GMAIL_OAUTH_CONFIG.scopes.join(" "),
+      access_type: "offline",
+      prompt: "consent",
+      ...(state ? { state } : {}),
+    });
+    return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }
 
   /**
@@ -86,73 +80,190 @@ export class GmailClient {
    */
   static async exchangeCode(
     code: string,
-  ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
-    // TODO: POST to https://oauth2.googleapis.com/token with the code
-    // TODO: Return the access token, refresh token, and expiry
+  ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number; scopes: string[] }> {
+    const response = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: GMAIL_OAUTH_CONFIG.clientId,
+        client_secret: GMAIL_OAUTH_CONFIG.clientSecret,
+        redirect_uri: GMAIL_OAUTH_CONFIG.redirectUri,
+        grant_type: "authorization_code",
+      }).toString(),
+    });
 
-    void code;
-    void GMAIL_OAUTH_CONFIG;
-    throw new Error("Not implemented: GmailClient.exchangeCode");
+    if (!response.ok) {
+      const errorBody = await response.text();
+      log.error("Gmail token exchange failed", { status: response.status, body: errorBody });
+      throw new ProviderError("Gmail", "Failed to exchange authorization code for tokens");
+    }
+
+    const data = await response.json();
+
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresIn: data.expires_in,
+      scopes: typeof data.scope === "string" ? data.scope.split(" ") : [],
+    };
   }
 
   /**
    * Refresh the access token using the stored refresh token.
    */
   async refreshAccessToken(): Promise<string> {
-    // TODO: POST to https://oauth2.googleapis.com/token with refresh_token grant
-    // TODO: Update this.accessToken with the new token
-    // TODO: Return the new access token
+    if (!this.refreshToken) {
+      throw new ProviderError("Gmail", "No refresh token available");
+    }
 
-    throw new Error("Not implemented: GmailClient.refreshAccessToken");
+    const response = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        refresh_token: this.refreshToken,
+        client_id: GMAIL_OAUTH_CONFIG.clientId,
+        client_secret: GMAIL_OAUTH_CONFIG.clientSecret,
+        grant_type: "refresh_token",
+      }).toString(),
+    });
+
+    if (!response.ok) {
+      const errorBody = await response.text();
+      log.error("Gmail token refresh failed", { status: response.status, body: errorBody });
+      throw new ProviderError("Gmail", "Failed to refresh access token");
+    }
+
+    const data = await response.json();
+    this.accessToken = data.access_token;
+    return data.access_token;
   }
 
   /**
    * List messages in the user's mailbox.
+   * Returns message stubs (id + threadId only). Use getMessage() for full content.
    */
   async listMessages(
     options?: ListMessagesOptions,
-  ): Promise<PaginatedResponse<GmailMessage>> {
-    // TODO: GET /users/me/messages with query parameters
-    // TODO: Handle pagination via nextPageToken
-    // TODO: Fetch full message details for each message ID returned
+  ): Promise<PaginatedResponse<{ id: string; threadId: string }>> {
+    const params = new URLSearchParams();
+    if (options?.maxResults) params.set("maxResults", String(options.maxResults));
+    if (options?.pageToken) params.set("pageToken", options.pageToken);
+    if (options?.query) params.set("q", options.query);
+    if (options?.labelIds) {
+      for (const labelId of options.labelIds) {
+        params.append("labelIds", labelId);
+      }
+    }
 
-    void options;
-    throw new Error("Not implemented: GmailClient.listMessages");
+    const queryString = params.toString();
+    const path = `/users/me/messages${queryString ? `?${queryString}` : ""}`;
+    const data = await this.request<{
+      messages?: Array<{ id: string; threadId: string }>;
+      nextPageToken?: string;
+      resultSizeEstimate?: number;
+    }>(path);
+
+    return {
+      items: data.messages ?? [],
+      nextPageToken: data.nextPageToken,
+      resultSizeEstimate: data.resultSizeEstimate,
+    };
   }
 
   /**
    * Get a single message by ID with full payload.
    */
   async getMessage(messageId: string): Promise<GmailMessage> {
-    // TODO: GET /users/me/messages/{messageId}?format=full
-    // TODO: Parse headers, body parts, and attachments
-
-    void messageId;
-    throw new Error("Not implemented: GmailClient.getMessage");
+    return this.request<GmailMessage>(
+      `/users/me/messages/${encodeURIComponent(messageId)}?format=full`,
+    );
   }
 
   /**
    * List threads in the user's mailbox.
+   * Returns thread stubs. Use getThread() for full messages.
    */
   async listThreads(
     options?: ListThreadsOptions,
-  ): Promise<PaginatedResponse<GmailThread>> {
-    // TODO: GET /users/me/threads with query parameters
-    // TODO: Handle pagination
+  ): Promise<PaginatedResponse<{ id: string; historyId: string; snippet: string }>> {
+    const params = new URLSearchParams();
+    if (options?.maxResults) params.set("maxResults", String(options.maxResults));
+    if (options?.pageToken) params.set("pageToken", options.pageToken);
+    if (options?.query) params.set("q", options.query);
+    if (options?.labelIds) {
+      for (const labelId of options.labelIds) {
+        params.append("labelIds", labelId);
+      }
+    }
 
-    void options;
-    throw new Error("Not implemented: GmailClient.listThreads");
+    const queryString = params.toString();
+    const path = `/users/me/threads${queryString ? `?${queryString}` : ""}`;
+    const data = await this.request<{
+      threads?: Array<{ id: string; historyId: string; snippet: string }>;
+      nextPageToken?: string;
+      resultSizeEstimate?: number;
+    }>(path);
+
+    return {
+      items: data.threads ?? [],
+      nextPageToken: data.nextPageToken,
+      resultSizeEstimate: data.resultSizeEstimate,
+    };
   }
 
   /**
    * Get a single thread by ID with all messages.
    */
   async getThread(threadId: string): Promise<GmailThread> {
-    // TODO: GET /users/me/threads/{threadId}?format=full
-    // TODO: Return thread with all messages included
+    return this.request<GmailThread>(
+      `/users/me/threads/${encodeURIComponent(threadId)}?format=full`,
+    );
+  }
 
-    void threadId;
-    throw new Error("Not implemented: GmailClient.getThread");
+  /**
+   * Get the user's Gmail profile (email address, messages total, etc.)
+   */
+  async getProfile(): Promise<{ emailAddress: string; messagesTotal: number; threadsTotal: number; historyId: string }> {
+    return this.request<{ emailAddress: string; messagesTotal: number; threadsTotal: number; historyId: string }>(
+      "/users/me/profile",
+    );
+  }
+
+  /**
+   * List history records since a given historyId.
+   * Used for incremental sync to get only changes since last sync.
+   */
+  async listHistory(
+    startHistoryId: string,
+    pageToken?: string,
+  ): Promise<GmailHistoryListResponse> {
+    const params = new URLSearchParams({
+      startHistoryId,
+    });
+    // Request all history types we care about
+    params.append("historyTypes", "messageAdded");
+    params.append("historyTypes", "messageDeleted");
+    params.append("historyTypes", "labelAdded");
+    params.append("historyTypes", "labelRemoved");
+    if (pageToken) params.set("pageToken", pageToken);
+
+    const data = await this.request<{
+      history?: GmailHistoryListResponse["history"];
+      nextPageToken?: string;
+      historyId: string;
+    }>(`/users/me/history?${params.toString()}`);
+
+    return {
+      history: data.history ?? [],
+      nextPageToken: data.nextPageToken,
+      historyId: data.historyId,
+    };
+  }
+
+  /** Get the current (possibly refreshed) access token value. */
+  getAccessToken(): string {
+    return this.accessToken;
   }
 
   /**
@@ -163,12 +274,49 @@ export class GmailClient {
     path: string,
     options?: RequestInit,
   ): Promise<T> {
-    // TODO: Fetch from baseUrl + path with Authorization header
-    // TODO: On 401, attempt token refresh and retry once
-    // TODO: Throw ProviderError on failure
+    const url = `${this.baseUrl}${path}`;
 
-    void path;
-    void options;
-    throw new Error("Not implemented: GmailClient.request");
+    const doFetch = async (token: string): Promise<Response> => {
+      return fetch(url, {
+        ...options,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...options?.headers,
+        },
+      });
+    };
+
+    let response = await doFetch(this.accessToken);
+
+    // On 401, attempt a single token refresh and retry
+    if (response.status === 401 && this.refreshToken) {
+      log.info("Gmail access token expired, refreshing", { path });
+      try {
+        await this.refreshAccessToken();
+        response = await doFetch(this.accessToken);
+      } catch (refreshError) {
+        throw new ProviderError(
+          "Gmail",
+          "Access token expired and refresh failed",
+          refreshError instanceof Error ? refreshError : undefined,
+        );
+      }
+    }
+
+    if (!response.ok) {
+      const errorBody = await response.text();
+      log.error("Gmail API request failed", {
+        path,
+        status: response.status,
+        body: errorBody,
+      });
+      throw new ProviderError(
+        "Gmail",
+        `API request failed with status ${response.status}: ${errorBody}`,
+      );
+    }
+
+    return response.json() as Promise<T>;
   }
 }

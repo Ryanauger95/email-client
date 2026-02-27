@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -9,27 +10,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-export type Theme = "light" | "dark" | "system";
-
-export interface ThemeToggleProps {
-  theme?: Theme;
-  onThemeChange?: (theme: Theme) => void;
-}
-
-export function ThemeToggle({ theme = "system", onThemeChange }: ThemeToggleProps) {
-  const handleThemeChange = (newTheme: Theme) => {
-    onThemeChange?.(newTheme);
-    // In a real implementation, this would update the document class
-    if (newTheme === "dark") {
-      document.documentElement.classList.add("dark");
-    } else if (newTheme === "light") {
-      document.documentElement.classList.remove("dark");
-    } else {
-      // System preference
-      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      document.documentElement.classList.toggle("dark", prefersDark);
-    }
-  };
+export function ThemeToggle() {
+  const { setTheme } = useTheme();
 
   return (
     <DropdownMenu>
@@ -77,13 +59,13 @@ export function ThemeToggle({ theme = "system", onThemeChange }: ThemeToggleProp
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => handleThemeChange("light")}>
+        <DropdownMenuItem onClick={() => setTheme("light")}>
           Light
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => handleThemeChange("dark")}>
+        <DropdownMenuItem onClick={() => setTheme("dark")}>
           Dark
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => handleThemeChange("system")}>
+        <DropdownMenuItem onClick={() => setTheme("system")}>
           System
         </DropdownMenuItem>
       </DropdownMenuContent>

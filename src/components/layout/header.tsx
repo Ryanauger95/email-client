@@ -1,3 +1,5 @@
+"use client";
+
 import { SearchBar } from "./search-bar";
 import { AccountSwitcher } from "./account-switcher";
 import { ThemeToggle } from "@/components/settings/theme-toggle";
@@ -80,7 +82,7 @@ export function Header({
               </>
             )}
             <DropdownMenuItem asChild>
-              <a href="/dashboard/settings">Settings</a>
+              <a href="/settings">Settings</a>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={onSignOut}>Sign out</DropdownMenuItem>

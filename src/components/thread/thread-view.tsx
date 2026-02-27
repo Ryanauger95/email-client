@@ -5,46 +5,26 @@ import { ThreadMessage } from "./thread-message";
 import { ThreadActions } from "./thread-actions";
 import { ComposeEditor } from "@/components/compose/compose-editor";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { EmailMessage } from "@/components/email/email-detail";
-
-export interface ThreadData {
-  id: string;
-  subject: string;
-  messages: EmailMessage[];
-  classification?: {
-    category: "task" | "following" | "summary";
-    confidence: number;
-  };
-}
+import { useThread, useMarkThreadRead } from "@/hooks/use-threads";
 
 export interface ThreadViewProps {
   threadId: string;
 }
 
 export function ThreadView({ threadId }: ThreadViewProps) {
-  const [thread, setThread] = React.useState<ThreadData | null>(null);
-  const [loading, setLoading] = React.useState(true);
+  const { data: thread, isLoading, error } = useThread(threadId);
+  const markReadMutation = useMarkThreadRead();
+  const hasMarkedRead = React.useRef(false);
 
+  // Mark thread as read on mount when data is available
   React.useEffect(() => {
-    const fetchThread = async () => {
-      setLoading(true);
-      try {
-        const res = await fetch(`/api/threads/${threadId}`);
-        if (res.ok) {
-          const data = await res.json();
-          setThread(data);
-        }
-      } catch {
-        // Handle error
-      } finally {
-        setLoading(false);
-      }
-    };
+    if (thread && !thread.isRead && !hasMarkedRead.current) {
+      hasMarkedRead.current = true;
+      markReadMutation.mutate({ id: thread.id, isRead: true });
+    }
+  }, [thread, markReadMutation]);
 
-    fetchThread();
-  }, [threadId]);
-
-  if (loading) {
+  if (isLoading) {
     return (
       <div className="flex flex-col gap-4 p-6">
         <Skeleton className="h-8 w-2/3" />
@@ -57,25 +37,31 @@ export function ThreadView({ threadId }: ThreadViewProps) {
     );
   }
 
-  if (!thread) {
+  if (error || !thread) {
     return (
       <div className="flex items-center justify-center p-16">
-        <p className="text-sm text-muted-foreground">Thread not found</p>
+        <p className="text-sm text-muted-foreground">
+          {error ? error.message : "Thread not found"}
+        </p>
       </div>
     );
   }
 
   return (
     <div className="flex h-full flex-col">
-      <ThreadActions thread={thread} classification={thread.classification} />
+      <ThreadActions thread={thread} />
       <div className="flex-1 overflow-y-auto">
         <div className="space-y-1 p-4">
-          {thread.messages.map((message) => (
-            <ThreadMessage key={message.id} email={message} />
+          {thread.emails.map((email, index) => (
+            <ThreadMessage
+              key={email.id}
+              email={email}
+              defaultCollapsed={index < thread.emails.length - 1}
+            />
           ))}
         </div>
       </div>
-      <div className="border-t p-4">
+      <div className="border-t border-border p-4">
         <ComposeEditor replyToThread={thread.id} />
       </div>
     </div>

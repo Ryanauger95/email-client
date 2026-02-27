@@ -24,53 +24,62 @@ const PUBLIC_ROUTES = [
 /** API routes that require authentication */
 const PROTECTED_API_PREFIX = "/api/";
 
+/** Auth pages that authenticated users should be redirected away from */
+const AUTH_PAGES = ["/login", "/signup"];
+
 /**
  * Next.js middleware function for route protection.
- *
- * Checks for a valid session cookie on protected routes.
- * Redirects unauthenticated users to the login page for page routes,
- * or returns 401 for API routes.
  */
-export async function authMiddleware(request: NextRequest): Promise<NextResponse | undefined> {
-  // TODO: Extract the session cookie from the request
-  // TODO: Check if the current path is a public route
-  // TODO: If not public, verify the session token
-  // TODO: If no valid session:
-  //   - For API routes: return 401 JSON response
-  //   - For page routes: redirect to /login
-  // TODO: If valid session, allow the request to proceed
-  //
-  // Implementation outline:
-  //   const { pathname } = request.nextUrl;
-  //   if (PUBLIC_ROUTES.includes(pathname)) return;
-  //
-  //   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  //   if (!token) {
-  //     if (pathname.startsWith(PROTECTED_API_PREFIX)) {
-  //       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  //     }
-  //     return NextResponse.redirect(new URL("/login", request.url));
-  //   }
-  //
-  //   const session = await verifySession(token);
-  //   if (!session) {
-  //     if (pathname.startsWith(PROTECTED_API_PREFIX)) {
-  //       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  //     }
-  //     return NextResponse.redirect(new URL("/login", request.url));
-  //   }
+export async function authMiddleware(
+  request: NextRequest,
+): Promise<NextResponse | undefined> {
+  const { pathname } = request.nextUrl;
 
-  void request;
-  void PUBLIC_ROUTES;
-  void PROTECTED_API_PREFIX;
-  void SESSION_COOKIE_NAME;
-  void verifySession;
-  return undefined;
+  // Allow public routes
+  if (PUBLIC_ROUTES.includes(pathname)) {
+    // If user is authenticated and visiting auth pages, redirect to inbox
+    if (AUTH_PAGES.includes(pathname)) {
+      const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+      if (token) {
+        const session = await verifySession(token);
+        if (session) {
+          return NextResponse.redirect(new URL("/inbox", request.url));
+        }
+      }
+    }
+    return NextResponse.next();
+  }
+
+  // Check for session token
+  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) {
+    if (pathname.startsWith(PROTECTED_API_PREFIX)) {
+      return NextResponse.json(
+        { error: { message: "Unauthorized", code: "AUTH_ERROR", statusCode: 401 } },
+        { status: 401 },
+      );
+    }
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+
+  // Verify the token
+  const session = await verifySession(token);
+  if (!session) {
+    if (pathname.startsWith(PROTECTED_API_PREFIX)) {
+      return NextResponse.json(
+        { error: { message: "Unauthorized", code: "AUTH_ERROR", statusCode: 401 } },
+        { status: 401 },
+      );
+    }
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+
+  // Valid session — proceed
+  return NextResponse.next();
 }
 
 /**
  * Matcher configuration for Next.js middleware.
- * Excludes static files and public assets from middleware processing.
  */
 export const config = {
   matcher: [

@@ -3,6 +3,7 @@
  *
  * Custom hooks for managing connected email accounts
  * (Gmail, Outlook, etc.) using TanStack React Query.
+ * Includes active account selection backed by Zustand.
  */
 
 "use client";
@@ -14,25 +15,35 @@ import {
   type UseQueryResult,
   type UseMutationResult,
 } from "@tanstack/react-query";
-import type { EmailAccount } from "@/types/email";
+import { useEmailStore } from "@/stores/email-store";
 
-// TODO: Replace placeholder fetchers with real API calls
-// TODO: Add OAuth flow triggering for account connection
-// TODO: Store active account selection in localStorage or Zustand
+interface AccountListItem {
+  id: string;
+  provider: string;
+  email: string;
+  displayName: string | null;
+  isActive: boolean;
+  lastSyncAt: string | null;
+  createdAt: string;
+}
+
+interface AccountsResponse {
+  accounts: AccountListItem[];
+}
 
 const ACCOUNTS_QUERY_KEY = "accounts";
 
 /**
  * Fetch all connected email accounts for the current user.
  */
-export function useAccounts(): UseQueryResult<EmailAccount[]> {
+export function useAccounts(): UseQueryResult<AccountListItem[]> {
   return useQuery({
     queryKey: [ACCOUNTS_QUERY_KEY],
     queryFn: async () => {
-      // TODO: Implement API call — GET /api/accounts
       const res = await fetch("/api/accounts");
       if (!res.ok) throw new Error("Failed to fetch accounts");
-      return res.json() as Promise<EmailAccount[]>;
+      const data = (await res.json()) as AccountsResponse;
+      return data.accounts;
     },
   });
 }
@@ -40,16 +51,14 @@ export function useAccounts(): UseQueryResult<EmailAccount[]> {
 /**
  * Fetch a single connected email account by ID.
  */
-export function useAccount(
-  id: string | undefined
-): UseQueryResult<EmailAccount> {
+export function useAccount(id: string | undefined): UseQueryResult<AccountListItem> {
   return useQuery({
     queryKey: [ACCOUNTS_QUERY_KEY, id],
     queryFn: async () => {
-      // TODO: Implement API call — GET /api/accounts/:id
       const res = await fetch(`/api/accounts/${id}`);
       if (!res.ok) throw new Error("Failed to fetch account");
-      return res.json() as Promise<EmailAccount>;
+      const data = await res.json();
+      return (data.account ?? data) as AccountListItem;
     },
     enabled: !!id,
   });
@@ -58,15 +67,12 @@ export function useAccount(
 /**
  * Disconnect (remove) a linked email account.
  */
-export function useDisconnectAccount(
-  id: string
-): UseMutationResult<void, Error, void> {
+export function useDisconnectAccount(): UseMutationResult<void, Error, string> {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async () => {
-      // TODO: Implement API call — DELETE /api/accounts/:id
-      const res = await fetch(`/api/accounts/${id}`, {
+    mutationFn: async (accountId: string) => {
+      const res = await fetch(`/api/accounts/${accountId}`, {
         method: "DELETE",
       });
       if (!res.ok) throw new Error("Failed to disconnect account");
@@ -78,19 +84,26 @@ export function useDisconnectAccount(
 }
 
 /**
- * Get the currently active (selected) account.
+ * Hook to get/set the currently active (selected) account.
+ * Uses the Zustand email store for persistence.
  * Falls back to the first account if none is explicitly selected.
  */
-export function useActiveAccount(): UseQueryResult<EmailAccount | null> {
-  return useQuery({
-    queryKey: [ACCOUNTS_QUERY_KEY, "active"],
-    queryFn: async () => {
-      // TODO: Implement logic to retrieve the active account
-      // For now, fetch all accounts and return the first one
-      const res = await fetch("/api/accounts");
-      if (!res.ok) throw new Error("Failed to fetch accounts");
-      const accounts = (await res.json()) as EmailAccount[];
-      return accounts[0] ?? null;
-    },
-  });
+export function useActiveAccount() {
+  const { activeAccountId, setActiveAccountId } = useEmailStore();
+  const { data: accounts, isLoading } = useAccounts();
+
+  const activeAccount =
+    accounts?.find((a) => a.id === activeAccountId) ??
+    accounts?.[0] ??
+    null;
+
+  return {
+    activeAccount,
+    activeAccountId: activeAccount?.id ?? null,
+    setActiveAccountId,
+    accounts: accounts ?? [],
+    isLoading,
+  };
 }
+
+export type { AccountListItem };

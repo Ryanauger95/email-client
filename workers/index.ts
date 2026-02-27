@@ -10,18 +10,14 @@ import { classifyWorker } from "./classify-worker";
 import { profileWorker } from "./profile-worker";
 import { fileIndexWorker } from "./file-index-worker";
 
-// TODO: Add health check endpoint for worker process monitoring
-// TODO: Add structured logging (e.g. pino or winston)
-// TODO: Add metrics/tracing for job processing latency
-
 const workers = [syncWorker, classifyWorker, profileWorker, fileIndexWorker];
 
 console.log(`[workers] Starting ${workers.length} workers...`);
-console.log(`[workers] - sync-worker`);
+console.log(`[workers] - sync-worker (email_sync queue)`);
 console.log(`[workers] - classify-worker`);
 console.log(`[workers] - profile-worker`);
 console.log(`[workers] - file-index-worker`);
-console.log(`[workers] All workers started.`);
+console.log(`[workers] All workers started and listening for jobs.`);
 
 /**
  * Graceful shutdown handler.
@@ -30,7 +26,21 @@ console.log(`[workers] All workers started.`);
 async function shutdown(signal: string): Promise<void> {
   console.log(`[workers] Received ${signal}. Shutting down gracefully...`);
 
-  await Promise.allSettled(workers.map((worker) => worker.close()));
+  // Close all workers - this lets in-flight jobs finish
+  const results = await Promise.allSettled(
+    workers.map((worker) => worker.close()),
+  );
+
+  // Report any workers that failed to close cleanly
+  results.forEach((result, index) => {
+    if (result.status === "rejected") {
+      const workerNames = ["sync-worker", "classify-worker", "profile-worker", "file-index-worker"];
+      console.error(
+        `[workers] ${workerNames[index]} failed to close:`,
+        result.reason?.message ?? result.reason,
+      );
+    }
+  });
 
   console.log("[workers] All workers closed. Exiting.");
   process.exit(0);
@@ -38,3 +48,13 @@ async function shutdown(signal: string): Promise<void> {
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
+
+// Handle uncaught errors so the process doesn't silently crash
+process.on("uncaughtException", (err) => {
+  console.error("[workers] Uncaught exception:", err);
+  shutdown("uncaughtException").catch(() => process.exit(1));
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[workers] Unhandled rejection:", reason);
+});

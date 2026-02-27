@@ -14,77 +14,122 @@ import {
   type UseQueryResult,
   type UseMutationResult,
 } from "@tanstack/react-query";
-import type { Email, EmailFilters } from "@/types/email";
-
-// TODO: Replace placeholder fetchers with real API calls
-// TODO: Add optimistic updates for mark-as-read
-// TODO: Add error handling / toast notifications
 
 const EMAILS_QUERY_KEY = "emails";
+const THREADS_QUERY_KEY = "threads";
+
+interface EmailAttachment {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  isInline: boolean;
+}
+
+interface EmailDetail {
+  id: string;
+  threadId: string;
+  accountId: string;
+  providerMessageId: string;
+  from: string;
+  fromEmail: string;
+  fromName: string | null;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string | null;
+  bodyText: string | null;
+  bodyHtml: string | null;
+  snippet: string | null;
+  isRead: boolean;
+  isInbound: boolean;
+  hasAttachments: boolean;
+  receivedAt: string;
+  attachments: EmailAttachment[];
+}
+
+interface EmailFilters {
+  accountId?: string;
+  threadId?: string;
+  search?: string;
+  isRead?: boolean;
+  page?: number;
+  limit?: number;
+}
+
+interface EmailsResponse {
+  emails: EmailDetail[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
 
 /**
- * Fetch a paginated list of emails for a given account, with optional filters.
+ * Fetch a paginated list of emails with optional filters.
  */
-export function useEmails(
-  accountId: string,
-  filters?: EmailFilters
-): UseQueryResult<Email[]> {
+export function useEmails(filters?: EmailFilters): UseQueryResult<EmailsResponse> {
   return useQuery({
-    queryKey: [EMAILS_QUERY_KEY, accountId, filters],
+    queryKey: [EMAILS_QUERY_KEY, filters],
     queryFn: async () => {
-      // TODO: Implement API call — GET /api/emails?accountId=...&filters=...
-      const params = new URLSearchParams({ accountId });
-      if (filters?.isRead !== undefined)
-        params.set("isRead", String(filters.isRead));
+      const params = new URLSearchParams();
+      if (filters?.accountId) params.set("accountId", filters.accountId);
+      if (filters?.threadId) params.set("threadId", filters.threadId);
       if (filters?.search) params.set("search", filters.search);
+      if (filters?.isRead !== undefined) params.set("isRead", String(filters.isRead));
+      if (filters?.page) params.set("page", String(filters.page));
       if (filters?.limit) params.set("limit", String(filters.limit));
-      if (filters?.offset) params.set("offset", String(filters.offset));
 
       const res = await fetch(`/api/emails?${params.toString()}`);
-      if (!res.ok) throw new Error("Failed to fetch emails");
-      return res.json() as Promise<Email[]>;
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error?.message || "Failed to fetch emails");
+      }
+      return res.json() as Promise<EmailsResponse>;
     },
-    enabled: !!accountId,
   });
 }
 
 /**
  * Fetch a single email by ID.
  */
-export function useEmail(id: string | undefined): UseQueryResult<Email> {
+export function useEmail(id: string | undefined): UseQueryResult<EmailDetail> {
   return useQuery({
     queryKey: [EMAILS_QUERY_KEY, id],
     queryFn: async () => {
-      // TODO: Implement API call — GET /api/emails/:id
       const res = await fetch(`/api/emails/${id}`);
-      if (!res.ok) throw new Error("Failed to fetch email");
-      return res.json() as Promise<Email>;
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error?.message || "Failed to fetch email");
+      }
+      return res.json() as Promise<EmailDetail>;
     },
     enabled: !!id,
   });
 }
 
 /**
- * Mark an email as read. Invalidates the emails query on success.
+ * Mark an email as read or unread. Invalidates both email and thread queries on success.
  */
-export function useMarkAsRead(
-  id: string
-): UseMutationResult<void, Error, void> {
+export function useMarkAsRead(): UseMutationResult<void, Error, { id: string; isRead?: boolean }> {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async () => {
-      // TODO: Implement API call — PATCH /api/emails/:id { isRead: true }
+    mutationFn: async ({ id, isRead = true }) => {
       const res = await fetch(`/api/emails/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isRead: true }),
+        body: JSON.stringify({ isRead }),
       });
       if (!res.ok) throw new Error("Failed to mark email as read");
     },
     onSuccess: () => {
-      // TODO: Consider optimistic update instead of full invalidation
       queryClient.invalidateQueries({ queryKey: [EMAILS_QUERY_KEY] });
+      queryClient.invalidateQueries({ queryKey: [THREADS_QUERY_KEY] });
     },
   });
 }
+
+export type { EmailDetail, EmailFilters, EmailsResponse };

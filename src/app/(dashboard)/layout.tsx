@@ -1,12 +1,7 @@
 import { redirect } from "next/navigation";
-import { Sidebar } from "@/components/dashboard/sidebar";
-import { Header } from "@/components/dashboard/header";
-
-// TODO: Replace with actual auth check
-async function getSession() {
-  // Placeholder: check session/cookie for authenticated user
-  return { user: null as unknown };
-}
+import { prisma } from "@/lib/db";
+import { getSession } from "@/lib/auth/session";
+import { DashboardShell } from "./dashboard-shell";
 
 export default async function DashboardLayout({
   children,
@@ -14,19 +9,23 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   const session = await getSession();
+  if (!session) {
+    redirect("/login");
+  }
 
-  // TODO: Uncomment when auth is implemented
-  // if (!session?.user) {
-  //   redirect("/login");
-  // }
+  const user = await prisma.user.findUnique({
+    where: { id: session.userId },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      avatarUrl: true,
+    },
+  });
 
-  return (
-    <div className="flex h-screen overflow-hidden">
-      <Sidebar />
-      <div className="flex flex-col flex-1 overflow-hidden">
-        <Header />
-        <main className="flex-1 overflow-y-auto p-6">{children}</main>
-      </div>
-    </div>
-  );
+  if (!user) {
+    redirect("/login");
+  }
+
+  return <DashboardShell user={user}>{children}</DashboardShell>;
 }

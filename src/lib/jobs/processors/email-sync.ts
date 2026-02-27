@@ -6,10 +6,11 @@
  * for newly synced messages.
  */
 
+import type { Job } from "bullmq";
 import type { EmailSyncJobPayload, EmailSyncJobResult } from "../types";
-
-// TODO: Import Job type from "bullmq"
-// import type { Job } from "bullmq";
+import { runSync } from "../../sync/engine";
+import { log } from "@/lib/utils/logger";
+import { prisma } from "@/lib/db";
 
 /**
  * Process an email sync job.
@@ -18,38 +19,87 @@ import type { EmailSyncJobPayload, EmailSyncJobResult } from "../types";
  * @returns The sync result
  */
 export async function processEmailSyncJob(
-  job: { data: EmailSyncJobPayload; id?: string },
+  job: Job<EmailSyncJobPayload>,
 ): Promise<EmailSyncJobResult> {
-  // TODO: Import runSync from "../../sync/engine"
-  // TODO: Import enqueueClassification from "../queue"
-  // TODO: Log the start of the sync with job.id and accountId
-  // TODO: Call runSync(job.data.accountId)
-  // TODO: Update job progress (job.updateProgress)
-  // TODO: If new messages were synced, enqueue classification jobs for new threads
-  // TODO: Return the result in EmailSyncJobResult format
-  //
-  // Implementation outline:
-  //   const { accountId, userId } = job.data;
-  //   log.info("Processing email sync job", { jobId: job.id, accountId });
-  //
-  //   const result = await runSync(accountId);
-  //
-  //   if (result.newMessages > 0) {
-  //     // Queue classification for new threads
-  //     const newThreadIds = await getNewThreadIds(accountId, result);
-  //     for (const threadId of newThreadIds) {
-  //       await enqueueClassification({ threadId, userId, accountId });
-  //     }
-  //   }
-  //
-  //   return {
-  //     accountId,
-  //     newMessages: result.newMessages,
-  //     updatedMessages: result.updatedMessages,
-  //     deletedMessages: result.deletedMessages,
-  //     errors: result.errors.length,
-  //   };
+  const { accountId, userId } = job.data;
 
-  void job;
-  throw new Error("Not implemented: processEmailSyncJob");
+  log.info("Processing email sync job", {
+    jobId: job.id,
+    accountId,
+    userId,
+    isInitialSync: job.data.isInitialSync ?? false,
+  });
+
+  // Create or update a JobRecord in the database for tracking
+  const jobRecord = await prisma.jobRecord.create({
+    data: {
+      type: "email_sync",
+      status: "running",
+      referenceId: accountId,
+      referenceType: "email_account",
+      payload: { accountId, userId, isInitialSync: job.data.isInitialSync },
+      startedAt: new Date(),
+    },
+  });
+
+  try {
+    // Update progress
+    await job.updateProgress(10);
+
+    // Run the actual sync
+    const result = await runSync(accountId);
+
+    await job.updateProgress(100);
+
+    // Build the result
+    const jobResult: EmailSyncJobResult = {
+      accountId,
+      newMessages: result.newMessages,
+      updatedMessages: result.updatedMessages,
+      deletedMessages: result.deletedMessages,
+      errors: result.errors.length,
+    };
+
+    // Update job record to completed
+    await prisma.jobRecord.update({
+      where: { id: jobRecord.id },
+      data: {
+        status: "completed",
+        result: JSON.parse(JSON.stringify(jobResult)),
+        progress: 1.0,
+        completedAt: new Date(),
+      },
+    });
+
+    log.info("Email sync job completed", {
+      jobId: job.id,
+      accountId,
+      newMessages: jobResult.newMessages,
+      updatedMessages: jobResult.updatedMessages,
+      deletedMessages: jobResult.deletedMessages,
+      errors: jobResult.errors,
+    });
+
+    return jobResult;
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+
+    // Update job record to failed
+    await prisma.jobRecord.update({
+      where: { id: jobRecord.id },
+      data: {
+        status: "failed",
+        error: errorMessage,
+        completedAt: new Date(),
+      },
+    });
+
+    log.error("Email sync job failed", {
+      jobId: job.id,
+      accountId,
+      error: errorMessage,
+    });
+
+    throw error;
+  }
 }

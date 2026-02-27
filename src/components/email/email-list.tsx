@@ -3,26 +3,10 @@
 import * as React from "react";
 import { EmailListItem } from "./email-list-item";
 import { Skeleton } from "@/components/ui/skeleton";
-
-export interface EmailThread {
-  id: string;
-  subject: string;
-  snippet: string;
-  sender: {
-    name: string;
-    email: string;
-    avatarUrl?: string;
-  };
-  time: string;
-  isRead: boolean;
-  classification?: {
-    category: "task" | "following" | "summary";
-    confidence: number;
-  };
-}
+import type { ThreadListItem } from "@/hooks/use-threads";
 
 export interface EmailListProps {
-  threads: EmailThread[];
+  threads: ThreadListItem[];
   loading?: boolean;
   onThreadClick?: (threadId: string) => void;
 }
@@ -30,7 +14,7 @@ export interface EmailListProps {
 export function EmailList({ threads, loading, onThreadClick }: EmailListProps) {
   if (loading) {
     return (
-      <div className="flex flex-col divide-y">
+      <div className="flex flex-col divide-y divide-border">
         {Array.from({ length: 8 }).map((_, i) => (
           <div key={i} className="flex items-center gap-4 p-4">
             <Skeleton className="h-10 w-10 rounded-full" />
@@ -54,7 +38,7 @@ export function EmailList({ threads, loading, onThreadClick }: EmailListProps) {
   }
 
   return (
-    <div className="flex flex-col divide-y">
+    <div className="flex flex-col divide-y divide-border">
       {threads.map((thread) => (
         <EmailListItem
           key={thread.id}

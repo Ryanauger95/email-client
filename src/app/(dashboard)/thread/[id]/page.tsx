@@ -1,4 +1,4 @@
-import { ThreadView } from "@/components/dashboard/thread-view";
+import { ThreadDetailView } from "./thread-detail-view";
 
 export const metadata = {
   title: "Thread - AI Email Client",
@@ -11,9 +11,5 @@ export default async function ThreadPage({
 }) {
   const { id } = await params;
 
-  return (
-    <div className="space-y-4">
-      <ThreadView threadId={id} />
-    </div>
-  );
+  return <ThreadDetailView threadId={id} />;
 }

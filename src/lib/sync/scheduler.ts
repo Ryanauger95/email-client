@@ -1,91 +1,147 @@
 /**
  * Sync Scheduler
  *
- * Manages periodic sync scheduling for email accounts.
- * Uses intervals to trigger sync jobs at configured frequencies.
- * In production, this would likely be replaced by a cron-based
- * job scheduler (e.g., BullMQ repeatable jobs).
+ * Manages periodic sync scheduling for email accounts using BullMQ
+ * repeatable jobs. Each active email account gets a repeatable job
+ * that triggers syncs at a configured interval.
  */
 
 import { DEFAULT_SYNC_CONFIG, type SyncConfig } from "./types";
+import { enqueueEmailSync, emailSyncQueue } from "@/lib/jobs/queue";
+import { prisma } from "@/lib/db";
+import { log } from "@/lib/utils/logger";
 
-/** Map of account IDs to their sync interval handles */
-const scheduledSyncs = new Map<string, NodeJS.Timeout>();
+/** Map of account IDs to their BullMQ repeatable job keys */
+const scheduledSyncs = new Map<string, string>();
 
 /** Whether the scheduler is currently running */
 let isRunning = false;
 
+/** The merged config used by the scheduler */
+let activeConfig: SyncConfig = DEFAULT_SYNC_CONFIG;
+
 /**
  * Start the sync scheduler.
- * Begins scheduling periodic syncs for all active accounts.
+ * Fetches all active email accounts and schedules periodic sync jobs for each.
  *
  * @param config - Optional sync configuration overrides
  */
 export async function startSyncScheduler(
   config?: Partial<SyncConfig>,
 ): Promise<void> {
-  // TODO: Merge config with DEFAULT_SYNC_CONFIG
-  // TODO: Fetch all active email accounts from the database
-  // TODO: Schedule a periodic sync for each account
-  // TODO: Set isRunning to true
-  // TODO: Log that the scheduler has started
+  if (isRunning) {
+    log.warn("Sync scheduler is already running");
+    return;
+  }
 
-  void config;
-  void DEFAULT_SYNC_CONFIG;
-  void isRunning;
-  throw new Error("Not implemented: startSyncScheduler");
+  // Merge config with defaults
+  activeConfig = { ...DEFAULT_SYNC_CONFIG, ...config };
+
+  // Fetch all active email accounts
+  const accounts = await prisma.emailAccount.findMany({
+    where: { isActive: true },
+    select: { id: true, userId: true },
+  });
+
+  log.info("Starting sync scheduler", {
+    accountCount: accounts.length,
+    intervalMs: activeConfig.defaultIntervalMs,
+  });
+
+  // Schedule a periodic sync for each account
+  for (const account of accounts) {
+    await scheduleAccountSync(account.id, activeConfig.defaultIntervalMs, account.userId);
+  }
+
+  isRunning = true;
+  log.info("Sync scheduler started", {
+    scheduledAccounts: scheduledSyncs.size,
+  });
 }
 
 /**
  * Stop the sync scheduler.
- * Clears all scheduled sync intervals.
+ * Removes all repeatable jobs from the queue.
  */
 export async function stopSyncScheduler(): Promise<void> {
-  // TODO: Clear all scheduled intervals
-  // TODO: Set isRunning to false
-  // TODO: Log that the scheduler has stopped
-
-  for (const [accountId, handle] of scheduledSyncs.entries()) {
-    clearInterval(handle);
-    scheduledSyncs.delete(accountId);
-    void accountId;
+  if (!isRunning) {
+    return;
   }
 
+  log.info("Stopping sync scheduler", {
+    scheduledAccounts: scheduledSyncs.size,
+  });
+
+  // Remove all repeatable jobs
+  const removePromises: Promise<void>[] = [];
+  const accountIds = Array.from(scheduledSyncs.keys());
+  for (const accountId of accountIds) {
+    removePromises.push(unscheduleAccountSync(accountId));
+  }
+  await Promise.allSettled(removePromises);
+
+  scheduledSyncs.clear();
   isRunning = false;
-  throw new Error("Not implemented: stopSyncScheduler");
+  log.info("Sync scheduler stopped");
 }
 
 /**
- * Schedule periodic sync for a specific account.
+ * Schedule periodic sync for a specific account using BullMQ repeatable jobs.
  *
  * @param accountId - The email account ID to schedule
  * @param intervalMs - The sync interval in milliseconds
+ * @param userId - The user ID who owns this account
  */
-export function scheduleAccountSync(
+export async function scheduleAccountSync(
   accountId: string,
   intervalMs: number,
-): void {
-  // TODO: Clear any existing schedule for this account
-  // TODO: Validate intervalMs >= minIntervalMs
-  // TODO: Set up a new interval that triggers runSync(accountId)
-  // TODO: Store the interval handle in scheduledSyncs map
-  //
-  // Implementation outline:
-  //   if (scheduledSyncs.has(accountId)) {
-  //     clearInterval(scheduledSyncs.get(accountId)!);
-  //   }
-  //   const handle = setInterval(async () => {
-  //     try {
-  //       await runSync(accountId);
-  //     } catch (error) {
-  //       log.error("Scheduled sync failed", { accountId, error });
-  //     }
-  //   }, intervalMs);
-  //   scheduledSyncs.set(accountId, handle);
+  userId?: string,
+): Promise<void> {
+  // Validate minimum interval
+  const safeInterval = Math.max(intervalMs, activeConfig.minIntervalMs);
 
-  void accountId;
-  void intervalMs;
-  throw new Error("Not implemented: scheduleAccountSync");
+  // Remove any existing schedule for this account
+  if (scheduledSyncs.has(accountId)) {
+    await unscheduleAccountSync(accountId);
+  }
+
+  // Resolve userId if not provided
+  let resolvedUserId = userId;
+  if (!resolvedUserId) {
+    const account = await prisma.emailAccount.findUnique({
+      where: { id: accountId },
+      select: { userId: true },
+    });
+    resolvedUserId = account?.userId ?? "";
+  }
+
+  // Add a repeatable job to the BullMQ queue
+  const jobName = `sync-${accountId}`;
+  const job = await emailSyncQueue.add(
+    jobName,
+    {
+      accountId,
+      userId: resolvedUserId,
+    },
+    {
+      repeat: {
+        every: safeInterval,
+      },
+      jobId: `repeat-sync-${accountId}`,
+      attempts: 3,
+      backoff: { type: "exponential", delay: 5000 },
+      removeOnComplete: 50,
+      removeOnFail: 20,
+    },
+  );
+
+  // Store the job key for later removal
+  scheduledSyncs.set(accountId, job.repeatJobKey ?? jobName);
+
+  log.info("Scheduled account sync", {
+    accountId,
+    intervalMs: safeInterval,
+  });
 }
 
 /**
@@ -93,10 +149,36 @@ export function scheduleAccountSync(
  *
  * @param accountId - The email account ID to unschedule
  */
-export function unscheduleAccountSync(accountId: string): void {
-  const handle = scheduledSyncs.get(accountId);
-  if (handle) {
-    clearInterval(handle);
+export async function unscheduleAccountSync(accountId: string): Promise<void> {
+  const jobKey = scheduledSyncs.get(accountId);
+
+  if (jobKey) {
+    try {
+      // Remove the repeatable job from BullMQ
+      await emailSyncQueue.removeRepeatableByKey(jobKey);
+    } catch (error) {
+      // It's possible the job was already removed, log but don't fail
+      log.warn("Failed to remove repeatable job (may not exist)", {
+        accountId,
+        jobKey,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
     scheduledSyncs.delete(accountId);
+    log.info("Unscheduled account sync", { accountId });
   }
+}
+
+/**
+ * Check if the scheduler is currently running.
+ */
+export function isSchedulerRunning(): boolean {
+  return isRunning;
+}
+
+/**
+ * Get the number of currently scheduled accounts.
+ */
+export function getScheduledAccountCount(): number {
+  return scheduledSyncs.size;
 }

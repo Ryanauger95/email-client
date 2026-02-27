@@ -5,14 +5,31 @@
  */
 
 import { NextResponse } from "next/server";
-
-// TODO: Import getSession, prisma client
+import { prisma } from "@/lib/db";
+import { getSession } from "@/lib/auth/session";
 
 export async function GET() {
-  // TODO: Get the session from the cookie
-  // TODO: If no session, return { user: null }
-  // TODO: Fetch the user from the database
-  // TODO: Return the user
+  const session = await getSession();
 
-  return NextResponse.json({ error: "Not implemented" }, { status: 501 });
+  if (!session) {
+    return NextResponse.json({ user: null });
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: session.userId },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      avatarUrl: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+
+  if (!user) {
+    return NextResponse.json({ user: null });
+  }
+
+  return NextResponse.json({ user });
 }

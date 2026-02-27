@@ -1,15 +1,9 @@
-/**
- * Signup Page
- */
+import { SignupForm } from "@/components/auth/signup-form";
 
-// TODO: Import and render SignupForm component
-// TODO: Add link to login page
+export const metadata = {
+  title: "Sign Up - AI Email Client",
+};
 
 export default function SignupPage() {
-  return (
-    <div>
-      <h1>Sign Up</h1>
-      {/* TODO: Add SignupForm component */}
-    </div>
-  );
+  return <SignupForm />;
 }

@@ -4,67 +4,66 @@
  * BullMQ worker that processes email synchronization jobs.
  * Pulls new emails from connected providers (Gmail, Outlook)
  * and stores them in the database.
+ *
+ * Run via: `tsx workers/index.ts` (from project root)
  */
 
 import { Worker, type Job } from "bullmq";
 import IORedis from "ioredis";
 
-// TODO: Import and use actual sync logic from src/lib/email/
-// TODO: Import and use Prisma client for database operations
-// TODO: Add retry logic with exponential backoff for provider API failures
-// TODO: Emit classification jobs for newly synced threads
-
-/**
- * Job data for an email sync task.
- */
-interface SyncJobData {
-  accountId: string;
-  userId: string;
-  /** Whether this is a full initial sync or an incremental sync */
-  isInitialSync: boolean;
-}
+// Workers run outside Next.js, so we use relative imports.
+// tsx resolves tsconfig paths, but relative paths are more explicit.
+import type { EmailSyncJobPayload, EmailSyncJobResult } from "../src/lib/jobs/types";
+import { processEmailSyncJob } from "../src/lib/jobs/processors/email-sync";
 
 const connection = new IORedis(process.env.REDIS_URL ?? "redis://localhost:6379", {
   maxRetriesPerRequest: null,
 });
 
 /**
- * Process a single email sync job.
+ * Process a single email sync job by delegating to the processor module.
  */
-async function processSyncJob(job: Job<SyncJobData>): Promise<void> {
-  const { accountId, userId, isInitialSync } = job.data;
-
+async function processSyncJob(job: Job<EmailSyncJobPayload>): Promise<EmailSyncJobResult> {
   console.log(
-    `[sync-worker] Processing sync job ${job.id} for account ${accountId} (initial: ${isInitialSync})`
+    `[sync-worker] Processing sync job ${job.id} for account ${job.data.accountId}`,
   );
 
-  // TODO: Implement actual sync logic
-  // 1. Fetch the EmailAccount from the database
-  // 2. Refresh OAuth tokens if expired
-  // 3. Use the appropriate provider client (Gmail/Outlook) to fetch new emails
-  // 4. Upsert threads and emails into the database
-  // 5. Update the account's syncCursor and lastSyncedAt
-  // 6. Enqueue classification jobs for new threads
+  const result = await processEmailSyncJob(job);
 
   console.log(
-    `[sync-worker] Completed sync job ${job.id} for account ${accountId}`
+    `[sync-worker] Completed sync job ${job.id} for account ${job.data.accountId}: ` +
+    `${result.newMessages} new, ${result.updatedMessages} updated, ${result.deletedMessages} deleted`,
   );
+
+  return result;
 }
 
-export const syncWorker = new Worker<SyncJobData>(
-  "email-sync",
+export const syncWorker = new Worker<EmailSyncJobPayload, EmailSyncJobResult>(
+  "email_sync",
   processSyncJob,
   {
     connection,
     concurrency: 3,
-    // TODO: Configure rate limiting per provider
-  }
+    limiter: {
+      max: 10,
+      duration: 60_000, // Max 10 jobs per minute to avoid API rate limits
+    },
+  },
 );
 
-syncWorker.on("completed", (job) => {
-  console.log(`[sync-worker] Job ${job.id} completed successfully`);
+syncWorker.on("completed", (job, result) => {
+  console.log(
+    `[sync-worker] Job ${job.id} completed: ${result.newMessages} new messages`,
+  );
 });
 
 syncWorker.on("failed", (job, err) => {
-  console.error(`[sync-worker] Job ${job?.id} failed:`, err.message);
+  console.error(
+    `[sync-worker] Job ${job?.id} failed for account ${job?.data?.accountId}:`,
+    err.message,
+  );
+});
+
+syncWorker.on("error", (err) => {
+  console.error("[sync-worker] Worker error:", err.message);
 });

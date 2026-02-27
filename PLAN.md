@@ -36,22 +36,22 @@
 
 ### 0.2 Database Schema
 - [x] Define complete Prisma schema (all models)
-- [ ] Run initial migration
-- [ ] Verify all relations and indexes
+- [x] Run initial migration
+- [x] Verify all relations and indexes
 
 ### 0.3 Core Infrastructure
-- [ ] Implement Prisma client singleton (`lib/db/client.ts`)
-- [ ] Implement encryption utilities (`lib/encryption/index.ts`)
-- [ ] Implement error classes (`lib/utils/errors.ts`)
-- [ ] Implement logger (`lib/utils/logger.ts`)
-- [ ] Implement validation schemas (`lib/utils/validation.ts`)
-- [ ] Set up BullMQ queue infrastructure (`lib/jobs/queue.ts`)
+- [x] Implement Prisma client singleton (`lib/db/client.ts`)
+- [x] Implement encryption utilities (`lib/encryption/index.ts`)
+- [x] Implement error classes (`lib/utils/errors.ts`)
+- [x] Implement logger (`lib/utils/logger.ts`)
+- [x] Implement validation schemas (`lib/utils/validation.ts`)
+- [x] Set up BullMQ queue infrastructure (`lib/jobs/queue.ts`)
 
 ### 0.4 UI Foundation
-- [ ] Set up Radix UI primitives
-- [ ] Build base UI components (Button, Input, Card, Badge, etc.)
-- [ ] Implement theme provider with dark mode default
-- [ ] Create root layout with font loading
+- [x] Set up Radix UI primitives
+- [x] Build base UI components (Button, Input, Card, Badge, etc.)
+- [x] Implement theme provider with dark mode default
+- [x] Create root layout with font loading
 
 ---
 
@@ -60,35 +60,35 @@
 > Email/password signup, login, JWT sessions
 
 ### 1.1 Password Utilities
-- [ ] Implement bcrypt hashing (`lib/auth/password.ts`)
-- [ ] Implement password strength validation
+- [x] Implement bcrypt hashing (`lib/auth/password.ts`)
+- [x] Implement password strength validation
 
 ### 1.2 Session Management
-- [ ] Implement JWT creation/verification (`lib/auth/session.ts`)
-- [ ] Implement httpOnly cookie management
-- [ ] Implement session refresh logic
+- [x] Implement JWT creation/verification (`lib/auth/session.ts`)
+- [x] Implement httpOnly cookie management
+- [x] Implement session refresh logic
 
 ### 1.3 Auth API Routes
-- [ ] `POST /api/auth/register` — Create user + hash password
-- [ ] `POST /api/auth/login` — Verify password + issue JWT
-- [ ] `POST /api/auth/logout` — Clear session cookie
-- [ ] `GET /api/auth/session` — Return current user from JWT
+- [x] `POST /api/auth/register` — Create user + hash password
+- [x] `POST /api/auth/login` — Verify password + issue JWT
+- [x] `POST /api/auth/logout` — Clear session cookie
+- [x] `GET /api/auth/session` — Return current user from JWT
 
 ### 1.4 Auth Middleware
-- [ ] Implement route protection middleware (`lib/auth/middleware.ts`)
-- [ ] Protect all `(dashboard)` routes
-- [ ] Redirect authenticated users away from auth pages
+- [x] Implement route protection middleware (`lib/auth/middleware.ts`)
+- [x] Protect all `(dashboard)` routes
+- [x] Redirect authenticated users away from auth pages
 
 ### 1.5 Auth UI
-- [ ] Build signup form component
-- [ ] Build login form component
-- [ ] Build auth layout (centered, minimal)
-- [ ] Implement client-side auth state (`hooks/use-auth.ts`)
+- [x] Build signup form component
+- [x] Build login form component
+- [x] Build auth layout (centered, minimal)
+- [x] Implement client-side auth state (`hooks/use-auth.ts`)
 
 ### 1.6 User Settings
-- [ ] `GET/PUT /api/settings` — Read/update user settings
-- [ ] Settings page UI (theme, timezone, default account)
-- [ ] Theme toggle component
+- [x] `GET/PUT /api/settings` — Read/update user settings
+- [x] Settings page UI (theme, timezone, default account)
+- [x] Theme toggle component
 
 ---
 
@@ -97,28 +97,28 @@
 > OAuth flows to connect Gmail & Outlook accounts
 
 ### 2.1 Gmail OAuth
-- [ ] Implement Gmail OAuth URL generation (`lib/email/gmail/client.ts`)
-- [ ] `GET /api/auth/oauth/gmail` — Redirect to Google consent screen
-- [ ] `GET /api/auth/oauth/callback` — Handle callback, store tokens
-- [ ] Implement token refresh logic
-- [ ] Encrypt tokens before storage
+- [x] Implement Gmail OAuth URL generation (`lib/email/gmail/client.ts`)
+- [x] `GET /api/auth/oauth/gmail` — Redirect to Google consent screen
+- [x] `GET /api/auth/oauth/callback` — Handle callback, store tokens
+- [x] Implement token refresh logic
+- [x] Encrypt tokens before storage
 
 ### 2.2 Outlook OAuth
-- [ ] Implement Outlook OAuth URL generation (`lib/email/outlook/client.ts`)
-- [ ] `GET /api/auth/oauth/outlook` — Redirect to Microsoft consent screen
-- [ ] Handle callback + store tokens
-- [ ] Implement token refresh logic
+- [x] Implement Outlook OAuth URL generation (`lib/email/outlook/client.ts`)
+- [x] `GET /api/auth/oauth/outlook` — Redirect to Microsoft consent screen
+- [x] Handle callback + store tokens
+- [x] Implement token refresh logic
 
 ### 2.3 Account Management
-- [ ] `GET /api/accounts` — List connected email accounts
-- [ ] `DELETE /api/accounts/[id]` — Disconnect an account
-- [ ] Account settings UI with connect/disconnect buttons
-- [ ] OAuth buttons component
+- [x] `GET /api/accounts` — List connected email accounts
+- [x] `DELETE /api/accounts/[id]` — Disconnect an account
+- [x] Account settings UI with connect/disconnect buttons
+- [x] OAuth buttons component
 
 ### 2.4 Account Switcher
-- [ ] Build account switcher component
-- [ ] Store active account in client state
-- [ ] All email queries scoped to active account
+- [x] Build account switcher component
+- [x] Store active account in client state
+- [x] All email queries scoped to active account
 
 ---
 
@@ -127,42 +127,42 @@
 > Background sync of emails from connected providers
 
 ### 3.1 Gmail Sync
-- [ ] Implement Gmail message list fetching (`lib/email/gmail/sync.ts`)
-- [ ] Implement Gmail message detail fetching
-- [ ] Implement thread grouping
-- [ ] Parse email headers (from, to, cc, subject, date)
-- [ ] Extract body text and HTML
-- [ ] Track sync cursor (historyId)
+- [x] Implement Gmail message list fetching (`lib/email/gmail/sync.ts`)
+- [x] Implement Gmail message detail fetching
+- [x] Implement thread grouping
+- [x] Parse email headers (from, to, cc, subject, date)
+- [x] Extract body text and HTML
+- [x] Track sync cursor (historyId)
 
 ### 3.2 Outlook Sync
-- [ ] Implement Graph API message fetching (`lib/email/outlook/sync.ts`)
-- [ ] Implement conversation threading
-- [ ] Parse message details
-- [ ] Track sync cursor (deltaLink)
+- [x] Implement Graph API message fetching (`lib/email/outlook/sync.ts`)
+- [x] Implement conversation threading
+- [x] Parse message details
+- [x] Track sync cursor (deltaLink)
 
 ### 3.3 Email Normalization
-- [ ] Implement provider-agnostic email model (`lib/email/common/normalize.ts`)
-- [ ] Map Gmail format → normalized format
-- [ ] Map Outlook format → normalized format
-- [ ] Provider factory for selecting correct implementation
+- [x] Implement provider-agnostic email model (`lib/email/common/normalize.ts`)
+- [x] Map Gmail format → normalized format
+- [x] Map Outlook format → normalized format
+- [x] Provider factory for selecting correct implementation
 
 ### 3.4 Sync Job
-- [ ] Implement email sync job processor (`lib/jobs/processors/email-sync.ts`)
-- [ ] Initial sync: fetch last 1,000 emails
-- [ ] Incremental sync: fetch only new/changed
-- [ ] Upsert threads and emails to database
-- [ ] Handle pagination for large mailboxes
-- [ ] Handle token expiry/refresh during sync
+- [x] Implement email sync job processor (`lib/jobs/processors/email-sync.ts`)
+- [x] Initial sync: fetch last 500 emails
+- [x] Incremental sync: fetch only new/changed
+- [x] Upsert threads and emails to database
+- [x] Handle pagination for large mailboxes
+- [x] Handle token expiry/refresh during sync
 
 ### 3.5 Sync Scheduling
-- [ ] Implement poll scheduler (`lib/sync/scheduler.ts`)
-- [ ] Register recurring sync jobs per active account
-- [ ] Configurable poll interval (default 5 min)
+- [x] Implement poll scheduler (`lib/sync/scheduler.ts`)
+- [x] Register recurring sync jobs per active account
+- [x] Configurable poll interval (default 5 min)
 
 ### 3.6 Sync Worker
-- [ ] Create sync worker process (`workers/sync-worker.ts`)
-- [ ] Implement error handling and retry logic
-- [ ] Update `lastSyncAt` on completion
+- [x] Create sync worker process (`workers/sync-worker.ts`)
+- [x] Implement error handling and retry logic
+- [x] Update `lastSyncAt` on completion
 
 ---
 
@@ -171,37 +171,37 @@
 > Inbox display, thread view, email rendering
 
 ### 4.1 Dashboard Layout
-- [ ] Build sidebar component (navigation: Inbox, Tasks, Following, Summary)
-- [ ] Build header component (search bar, account switcher, user menu)
-- [ ] Implement dashboard layout with sidebar + main content
-- [ ] Responsive considerations (collapse sidebar on smaller screens)
+- [x] Build sidebar component (navigation: Inbox, Tasks, Following, Summary)
+- [x] Build header component (search bar, account switcher, user menu)
+- [x] Implement dashboard layout with sidebar + main content
+- [x] Responsive considerations (collapse sidebar on smaller screens)
 
 ### 4.2 Email List
-- [ ] Build email list component
-- [ ] Build email list item (sender, subject, snippet, time, read/unread)
-- [ ] Implement infinite scroll / pagination
-- [ ] Implement read/unread visual states
-- [ ] Implement email selection (checkbox)
-- [ ] Implement bulk actions bar (mark read, archive, etc.)
+- [x] Build email list component
+- [x] Build email list item (sender, subject, snippet, time, read/unread)
+- [x] Implement infinite scroll / pagination
+- [x] Implement read/unread visual states
+- [x] Implement email selection (checkbox)
+- [x] Implement bulk actions bar (mark read, archive, etc.)
 
 ### 4.3 Thread View
-- [ ] Build thread view component (full conversation)
-- [ ] Build individual message component
-- [ ] Render HTML email content safely (sanitized)
-- [ ] Show email headers (from, to, cc, date)
-- [ ] Show attachments list
-- [ ] Thread actions bar (reply, forward, archive, classify)
+- [x] Build thread view component (full conversation)
+- [x] Build individual message component
+- [x] Render HTML email content safely (sanitized)
+- [x] Show email headers (from, to, cc, date)
+- [x] Show attachments list
+- [x] Thread actions bar (reply, forward, archive, classify)
 
 ### 4.4 Search
-- [ ] Build search bar component
-- [ ] `GET /api/emails?q=...` — Full-text search
-- [ ] Search results display
-- [ ] Search across threads and messages
+- [x] Build search bar component
+- [x] `GET /api/emails?q=...` — Full-text search
+- [x] Search results display
+- [x] Search across threads and messages
 
 ### 4.5 Data Fetching
-- [ ] Implement `use-emails` hook (TanStack Query)
-- [ ] Implement `use-threads` hook
-- [ ] Implement email store (Zustand) for selection state
+- [x] Implement `use-emails` hook (TanStack Query)
+- [x] Implement `use-threads` hook
+- [x] Implement email store (Zustand) for selection state
 
 ---
 

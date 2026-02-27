@@ -5,17 +5,61 @@
  */
 
 import { NextResponse } from "next/server";
-
-// TODO: Import prisma client, hashPassword, createSession, validation schema
+import { prisma } from "@/lib/db";
+import { hashPassword } from "@/lib/auth/password";
+import { createSession } from "@/lib/auth/session";
+import { validate, registerSchema } from "@/lib/utils/validation";
+import { formatErrorResponse, ValidationError } from "@/lib/utils/errors";
+import { log } from "@/lib/utils/logger";
 
 export async function POST(request: Request) {
-  // TODO: Parse and validate request body (email, password, name)
-  // TODO: Check if email is already registered
-  // TODO: Hash the password
-  // TODO: Create the user in the database (with default settings)
-  // TODO: Create a session (set JWT cookie)
-  // TODO: Return the created user (without password hash)
+  try {
+    const body = await request.json();
+    const { email, password, name } = validate(registerSchema, body);
 
-  void request;
-  return NextResponse.json({ error: "Not implemented" }, { status: 501 });
+    const existing = await prisma.user.findUnique({
+      where: { email: email.toLowerCase() },
+    });
+
+    if (existing) {
+      throw new ValidationError("Email already registered", {
+        email: ["An account with this email already exists"],
+      });
+    }
+
+    const passwordHash = await hashPassword(password);
+
+    const user = await prisma.user.create({
+      data: {
+        email: email.toLowerCase(),
+        passwordHash,
+        name,
+        settings: {
+          create: {
+            theme: "dark",
+            timezone: "UTC",
+          },
+        },
+      },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        avatarUrl: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    await createSession(user.id, user.email);
+
+    log.info("User registered", { userId: user.id, email: user.email });
+
+    return NextResponse.json({ user }, { status: 201 });
+  } catch (error) {
+    const formatted = formatErrorResponse(error);
+    return NextResponse.json(formatted, {
+      status: formatted.error.statusCode,
+    });
+  }
 }
