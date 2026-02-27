@@ -15,53 +15,102 @@ import {
   DELEGATION_SYSTEM_PROMPT,
   buildDelegationUserPrompt,
 } from "./prompts";
+import { log } from "@/lib/utils/logger";
 
 /**
  * Suggest a delegate for an email thread.
- *
- * @param input - The thread and direct report data
- * @param provider - The LLM provider to use for matching
- * @returns A delegation suggestion with the recommended delegate
- *
- * @example
- * ```ts
- * const provider = await getDefaultProvider(userId);
- * const directReports = await db.directReport.findMany({ where: { managerId: userId } });
- * const suggestion = await suggestDelegate(
- *   { subject, messages, directReports, userTitle },
- *   provider,
- * );
- * if (suggestion.shouldDelegate) {
- *   console.log(`Delegate to: ${suggestion.delegate.name}`);
- * }
- * ```
  */
 export async function suggestDelegate(
   input: DelegationInput,
   provider: BaseLLMProvider,
 ): Promise<DelegationSuggestion> {
-  // TODO: Build the user prompt from the input data
-  // TODO: Send the prompt to the LLM with JSON mode enabled
-  // TODO: Parse the JSON response into a DelegationSuggestion
-  // TODO: Validate the delegate IDs match actual direct reports
-  // TODO: Handle the case where the LLM says not to delegate
-  //
-  // Implementation outline:
-  //   const userPrompt = buildDelegationUserPrompt(input);
-  //   const response = await provider.chat(
-  //     [
-  //       { role: "system", content: DELEGATION_SYSTEM_PROMPT },
-  //       { role: "user", content: userPrompt },
-  //     ],
-  //     { jsonMode: true, temperature: 0.2 },
-  //   );
-  //   const suggestion = JSON.parse(response.content) as DelegationSuggestion;
-  //   // Validate delegate.id exists in input.directReports
-  //   return suggestion;
+  log.info("Suggesting delegate", {
+    subject: input.subject,
+    directReportCount: input.directReports.length,
+  });
 
-  void input;
-  void provider;
-  void DELEGATION_SYSTEM_PROMPT;
-  void buildDelegationUserPrompt;
-  throw new Error("Not implemented: suggestDelegate");
+  const userPrompt = buildDelegationUserPrompt(input);
+
+  const response = await provider.chat(
+    [
+      { role: "system", content: DELEGATION_SYSTEM_PROMPT },
+      { role: "user", content: userPrompt },
+    ],
+    { jsonMode: true, temperature: 0.2, maxTokens: 1024 },
+  );
+
+  try {
+    const parsed = JSON.parse(response.content) as {
+      shouldDelegate?: boolean;
+      nonDelegationReason?: string;
+      delegate?: { id: string; name: string; email: string };
+      confidence?: number;
+      reasoning?: string;
+      suggestedMessage?: string;
+      alternatives?: Array<{
+        id: string;
+        name: string;
+        email: string;
+        reasoning: string;
+        confidence: number;
+      }>;
+    };
+
+    // Validate delegate ID exists in input
+    const validIds = new Set(input.directReports.map((dr) => dr.id));
+
+    if (parsed.shouldDelegate === false) {
+      return {
+        shouldDelegate: false,
+        nonDelegationReason: parsed.nonDelegationReason ?? "AI recommends handling this personally.",
+        delegate: { id: "", name: "", email: "" },
+        confidence: 0,
+        reasoning: parsed.reasoning ?? "",
+        suggestedMessage: "",
+        alternatives: [],
+      };
+    }
+
+    // Validate the primary delegate
+    const delegate = parsed.delegate;
+    if (!delegate || !validIds.has(delegate.id)) {
+      // Fallback: pick the first direct report
+      const fallback = input.directReports[0];
+      log.warn("Delegation: AI returned invalid delegate ID, using fallback", {
+        returnedId: delegate?.id,
+      });
+      return {
+        shouldDelegate: true,
+        delegate: { id: fallback.id, name: fallback.name, email: fallback.email },
+        confidence: 0.3,
+        reasoning: parsed.reasoning ?? "Fallback suggestion",
+        suggestedMessage: parsed.suggestedMessage ?? "",
+        alternatives: [],
+      };
+    }
+
+    // Filter alternatives to valid IDs
+    const alternatives = (parsed.alternatives ?? []).filter((alt) => validIds.has(alt.id));
+
+    return {
+      shouldDelegate: true,
+      delegate,
+      confidence: typeof parsed.confidence === "number" ? parsed.confidence : 0.7,
+      reasoning: parsed.reasoning ?? "",
+      suggestedMessage: parsed.suggestedMessage ?? "",
+      alternatives,
+    };
+  } catch {
+    log.error("Failed to parse delegation suggestion JSON");
+    // Fallback: suggest the first direct report with low confidence
+    const fallback = input.directReports[0];
+    return {
+      shouldDelegate: true,
+      delegate: { id: fallback.id, name: fallback.name, email: fallback.email },
+      confidence: 0.2,
+      reasoning: "Could not parse AI response, suggesting first available team member.",
+      suggestedMessage: "",
+      alternatives: [],
+    };
+  }
 }

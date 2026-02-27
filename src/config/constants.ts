@@ -23,12 +23,9 @@ export const MAX_INITIAL_SYNC = 500;
 
 /** All supported classification categories */
 export const CLASSIFICATION_CATEGORIES: ClassificationCategory[] = [
-  "actionRequired",
-  "followUp",
-  "informational",
-  "delegatable",
-  "spam",
-  "newsletter",
+  "task",
+  "following",
+  "summary",
 ];
 
 /** Email providers the app can connect to */

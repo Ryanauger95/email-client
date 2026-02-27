@@ -10,22 +10,10 @@
 import { useMutation, type UseMutationResult } from "@tanstack/react-query";
 import type { DraftResult, DraftOptions } from "@/types/ai";
 
-// TODO: Add streaming support for real-time draft generation
-// TODO: Integrate file context from connected file providers
-// TODO: Add undo/version history for draft refinements
-
-/**
- * Return type for the useGenerateDraft hook, providing convenient
- * aliases alongside the full mutation result.
- */
 interface UseGenerateDraftReturn {
-  /** The generated draft result, if available */
   draft: DraftResult | undefined;
-  /** Whether the draft is currently being generated */
   isLoading: boolean;
-  /** Trigger draft generation with the given options */
   generate: (options?: Partial<DraftOptions>) => void;
-  /** The full mutation result object */
   mutation: UseMutationResult<DraftResult, Error, Partial<DraftOptions> | undefined>;
 }
 
@@ -35,7 +23,6 @@ interface UseGenerateDraftReturn {
 export function useGenerateDraft(threadId: string): UseGenerateDraftReturn {
   const mutation = useMutation({
     mutationFn: async (options?: Partial<DraftOptions>) => {
-      // TODO: Implement API call — POST /api/ai/draft
       const res = await fetch("/api/ai/draft", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -54,34 +41,29 @@ export function useGenerateDraft(threadId: string): UseGenerateDraftReturn {
   };
 }
 
-/**
- * Return type for the useRefineDraft hook.
- */
+interface RefineDraftInput {
+  originalDraft: string;
+  feedback: string;
+  sectionsToChange?: Array<{ original: string; instruction: string }>;
+}
+
 interface UseRefineDraftReturn {
-  /** The refined draft result, if available */
   draft: DraftResult | undefined;
-  /** Whether the draft is currently being refined */
   isLoading: boolean;
-  /** Trigger draft refinement with user feedback */
-  refine: (feedback: string) => void;
-  /** The full mutation result object */
-  mutation: UseMutationResult<DraftResult, Error, string>;
+  refine: (input: RefineDraftInput) => void;
+  mutation: UseMutationResult<DraftResult, Error, RefineDraftInput>;
 }
 
 /**
  * Refine an existing AI draft with user feedback.
  */
-export function useRefineDraft(
-  threadId: string,
-  feedback: string
-): UseRefineDraftReturn {
+export function useRefineDraft(): UseRefineDraftReturn {
   const mutation = useMutation({
-    mutationFn: async (currentFeedback: string) => {
-      // TODO: Implement API call — POST /api/ai/draft/refine
+    mutationFn: async (input: RefineDraftInput) => {
       const res = await fetch("/api/ai/draft/refine", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ threadId, feedback: currentFeedback }),
+        body: JSON.stringify(input),
       });
       if (!res.ok) throw new Error("Failed to refine draft");
       return res.json() as Promise<DraftResult>;

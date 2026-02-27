@@ -1,69 +1,112 @@
-import { NextRequest, NextResponse } from "next/server";
-
 /**
- * GET /api/delegation/[id]
- * Get delegation detail.
- *
- * TODO:
- * - Authenticate request
- * - Fetch delegation by ID
- * - Verify user is delegator or delegate
- * - Return delegation with thread and delegate details
+ * GET /api/delegation/[id]    — Get delegation detail
+ * PATCH /api/delegation/[id]  — Update delegation
+ * DELETE /api/delegation/[id] — Cancel delegation
  */
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params;
 
-  return NextResponse.json(
-    { message: "Not implemented" },
-    { status: 501 }
-  );
+import { NextRequest, NextResponse } from "next/server";
+import { getSession } from "@/lib/auth/session";
+import { prisma } from "@/lib/db";
+import { AuthError, NotFoundError, formatErrorResponse } from "@/lib/utils/errors";
+
+type RouteContext = { params: Promise<{ id: string }> };
+
+export async function GET(
+  _request: NextRequest,
+  { params }: RouteContext,
+) {
+  try {
+    const session = await getSession();
+    if (!session) throw new AuthError("Not authenticated");
+    const { id } = await params;
+
+    const delegation = await prisma.delegation.findFirst({
+      where: { id, userId: session.userId },
+      include: {
+        directReport: {
+          select: { id: true, name: true, email: true, role: true },
+        },
+        thread: {
+          select: { id: true, subject: true },
+        },
+      },
+    });
+
+    if (!delegation) throw new NotFoundError("Delegation not found");
+    return NextResponse.json(delegation);
+  } catch (error) {
+    const formatted = formatErrorResponse(error);
+    return NextResponse.json(formatted, { status: formatted.error.statusCode });
+  }
 }
 
-/**
- * PATCH /api/delegation/[id]
- * Update a delegation (change instructions, deadline, status).
- *
- * TODO:
- * - Authenticate request
- * - Validate update payload
- * - Verify user is the delegator
- * - Update delegation record
- * - Return updated delegation
- */
 export async function PATCH(
   request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: RouteContext,
 ) {
-  const { id } = await params;
+  try {
+    const session = await getSession();
+    if (!session) throw new AuthError("Not authenticated");
+    const { id } = await params;
 
-  return NextResponse.json(
-    { message: "Not implemented" },
-    { status: 501 }
-  );
+    const existing = await prisma.delegation.findFirst({
+      where: { id, userId: session.userId },
+    });
+    if (!existing) throw new NotFoundError("Delegation not found");
+
+    const body = await request.json();
+    const { draftSubject, draftMessage, status } = body as {
+      draftSubject?: string;
+      draftMessage?: string;
+      status?: string;
+    };
+
+    const updated = await prisma.delegation.update({
+      where: { id },
+      data: {
+        ...(draftSubject !== undefined ? { draftSubject } : {}),
+        ...(draftMessage !== undefined ? { draftMessage } : {}),
+        ...(status === "completed" ? { status: "completed", completedAt: new Date() } : {}),
+      },
+      include: {
+        directReport: {
+          select: { id: true, name: true, email: true, role: true },
+        },
+        thread: {
+          select: { id: true, subject: true },
+        },
+      },
+    });
+
+    return NextResponse.json(updated);
+  } catch (error) {
+    const formatted = formatErrorResponse(error);
+    return NextResponse.json(formatted, { status: formatted.error.statusCode });
+  }
 }
 
-/**
- * DELETE /api/delegation/[id]
- * Cancel a delegation.
- *
- * TODO:
- * - Authenticate request
- * - Verify user is the delegator
- * - Mark delegation as cancelled
- * - Optionally notify the delegate
- * - Return success
- */
 export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
+  _request: NextRequest,
+  { params }: RouteContext,
 ) {
-  const { id } = await params;
+  try {
+    const session = await getSession();
+    if (!session) throw new AuthError("Not authenticated");
+    const { id } = await params;
 
-  return NextResponse.json(
-    { message: "Not implemented" },
-    { status: 501 }
-  );
+    const existing = await prisma.delegation.findFirst({
+      where: { id, userId: session.userId },
+    });
+    if (!existing) throw new NotFoundError("Delegation not found");
+
+    await prisma.delegation.update({
+      where: { id },
+      data: { status: "cancelled" },
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    const formatted = formatErrorResponse(error);
+    return NextResponse.json(formatted, { status: formatted.error.statusCode });
+  }
 }

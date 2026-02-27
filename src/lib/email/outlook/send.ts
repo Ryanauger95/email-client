@@ -5,7 +5,10 @@
  * Graph API. Uses the Graph mail send and draft endpoints.
  */
 
-import type { OutlookMessage } from "./types";
+import type { OutlookMessage, OutlookRecipient } from "./types";
+import { OutlookClient } from "./client";
+import { log } from "@/lib/utils/logger";
+import { ProviderError } from "@/lib/utils/errors";
 
 /** Parameters for composing and sending an email */
 export interface SendOutlookParams {
@@ -40,50 +43,140 @@ interface OutlookAccountCredentials {
   emailAddress: string;
 }
 
+const GRAPH_API_BASE = "https://graph.microsoft.com/v1.0";
+
+/**
+ * Convert email address strings to Outlook recipient format.
+ */
+function toRecipients(emails: string[]): OutlookRecipient[] {
+  return emails.map((email) => ({
+    emailAddress: { name: email, address: email },
+  }));
+}
+
+/**
+ * Make an authenticated request to Graph API with token refresh on 401.
+ */
+async function graphRequest(
+  path: string,
+  account: OutlookAccountCredentials,
+  options: RequestInit,
+): Promise<{ response: Response; newAccessToken?: string }> {
+  const url = `${GRAPH_API_BASE}${path}`;
+
+  const doFetch = (token: string) =>
+    fetch(url, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+    });
+
+  let response = await doFetch(account.accessToken);
+  let newAccessToken: string | undefined;
+
+  if (response.status === 401 && account.refreshToken) {
+    log.info("Outlook send: access token expired, refreshing");
+    const client = new OutlookClient(account.accessToken, account.refreshToken);
+    const refreshed = await client.refreshAccessToken();
+    newAccessToken = refreshed;
+    response = await doFetch(refreshed);
+  }
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+    log.error("Outlook send request failed", { status: response.status, body: errorBody });
+    throw new ProviderError("Outlook", `Send failed with status ${response.status}: ${errorBody}`);
+  }
+
+  return { response, newAccessToken };
+}
+
 /**
  * Send an email via the Microsoft Graph API.
- *
- * @param account - The account credentials to send from
- * @param message - The message parameters
- * @returns The sent message (or void — Graph /sendMail returns 202)
  */
 export async function sendOutlookMessage(
   account: OutlookAccountCredentials,
   message: SendOutlookParams,
 ): Promise<OutlookMessage | void> {
-  // TODO: Build the Graph API message payload:
-  //   {
-  //     message: {
-  //       subject, body: { contentType, content },
-  //       toRecipients, ccRecipients, bccRecipients
-  //     },
-  //     saveToSentItems: true
-  //   }
-  // TODO: If replyToMessageId, use /me/messages/{id}/reply instead
-  // TODO: POST to /me/sendMail
-  // TODO: Handle token refresh if needed
+  log.info("Sending Outlook message", {
+    to: message.to,
+    subject: message.subject,
+    isReply: !!message.replyToMessageId,
+  });
 
-  void account;
-  void message;
-  throw new Error("Not implemented: sendOutlookMessage");
+  // For replies to a specific message, use the reply endpoint
+  if (message.replyToMessageId) {
+    await graphRequest(
+      `/me/messages/${encodeURIComponent(message.replyToMessageId)}/reply`,
+      account,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          message: {
+            toRecipients: toRecipients(message.to),
+            ...(message.cc && message.cc.length > 0 ? { ccRecipients: toRecipients(message.cc) } : {}),
+            ...(message.bcc && message.bcc.length > 0 ? { bccRecipients: toRecipients(message.bcc) } : {}),
+          },
+          comment: message.body,
+        }),
+      },
+    );
+    log.info("Outlook reply sent via reply endpoint");
+    return;
+  }
+
+  // For new messages, use /me/sendMail
+  const payload = {
+    message: {
+      subject: message.subject,
+      body: {
+        contentType: message.contentType === "html" ? "HTML" : "Text",
+        content: message.body,
+      },
+      toRecipients: toRecipients(message.to),
+      ...(message.cc && message.cc.length > 0 ? { ccRecipients: toRecipients(message.cc) } : {}),
+      ...(message.bcc && message.bcc.length > 0 ? { bccRecipients: toRecipients(message.bcc) } : {}),
+    },
+    saveToSentItems: true,
+  };
+
+  await graphRequest("/me/sendMail", account, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+  log.info("Outlook message sent via sendMail");
 }
 
 /**
  * Create a draft in the user's Outlook account.
- *
- * @param account - The account credentials
- * @param draft - The draft message parameters
- * @returns The created draft message data
  */
 export async function createOutlookDraft(
   account: OutlookAccountCredentials,
   draft: CreateOutlookDraftParams,
 ): Promise<{ draftId: string; message: OutlookMessage }> {
-  // TODO: Build the Graph API message payload
-  // TODO: POST to /me/messages (creates a draft by default)
-  // TODO: Return the draft ID and message data
+  log.info("Creating Outlook draft", { subject: draft.subject });
 
-  void account;
-  void draft;
-  throw new Error("Not implemented: createOutlookDraft");
+  const payload = {
+    subject: draft.subject,
+    body: {
+      contentType: draft.contentType === "html" ? "HTML" : "Text",
+      content: draft.body,
+    },
+    toRecipients: toRecipients(draft.to),
+    ...(draft.cc && draft.cc.length > 0 ? { ccRecipients: toRecipients(draft.cc) } : {}),
+    ...(draft.bcc && draft.bcc.length > 0 ? { bccRecipients: toRecipients(draft.bcc) } : {}),
+  };
+
+  const { response } = await graphRequest("/me/messages", account, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await response.json()) as OutlookMessage;
+  log.info("Outlook draft created", { draftId: data.id });
+  return { draftId: data.id, message: data };
 }

@@ -1,13 +1,14 @@
 /**
  * File Search
  *
- * Searches across all connected file storage providers to find
- * relevant files. Used to provide file context when drafting emails.
+ * Searches across file storage providers using the local index.
  */
 
-import type { FileSearchResult, FileSearchParams } from "./types";
+import type { FileSearchResult, FileSearchParams, NormalizedFile } from "./types";
+import { FileProvider } from "./types";
+import { prisma } from "@/lib/db";
+import { log } from "@/lib/utils/logger";
 
-/** A file connection record from the database */
 interface FileConnectionRecord {
   id: string;
   userId: string;
@@ -17,58 +18,79 @@ interface FileConnectionRecord {
 }
 
 /**
- * Search for files across all connected file storage providers.
- *
- * @param params - The search parameters
- * @param connections - The user's file connections to search across
- * @returns Array of file search results sorted by relevance
- *
- * @example
- * ```ts
- * const connections = await db.fileConnection.findMany({
- *   where: { userId },
- * });
- * const results = await searchFiles(
- *   { query: "Q4 budget report", maxResults: 10 },
- *   connections,
- * );
- * ```
+ * Search for files across connected file storage providers.
  */
 export async function searchFiles(
   params: FileSearchParams,
   connections: FileConnectionRecord[],
 ): Promise<FileSearchResult[]> {
-  // TODO: Filter connections by provider if params.providers is specified
-  // TODO: First, search the local index (database) for matching file metadata
-  // TODO: Optionally, also search via provider APIs for real-time results
-  // TODO: Merge and deduplicate results
-  // TODO: Sort by relevance score
-  // TODO: Limit to params.maxResults
-  //
-  // Implementation outline:
-  //   const indexResults = await searchLocalIndex(params);
-  //   const providerResults = await searchProviders(params, connections);
-  //   const merged = mergeAndDeduplicate(indexResults, providerResults);
-  //   return merged.slice(0, params.maxResults ?? 10);
+  // Filter connections by provider if specified
+  const filteredConnections = params.providers
+    ? connections.filter((c) => params.providers!.includes(c.provider as FileProvider))
+    : connections;
 
-  void params;
-  void connections;
-  throw new Error("Not implemented: searchFiles");
+  if (filteredConnections.length === 0) return [];
+
+  const connectionIds = filteredConnections.map((c) => c.id);
+  const results = await searchLocalIndex(params, connectionIds);
+
+  log.info("File search completed", { query: params.query, results: results.length });
+  return results.slice(0, params.maxResults ?? 10);
 }
 
 /**
  * Search the local file metadata index in the database.
- *
- * @param params - The search parameters
- * @returns Matching files from the local index
  */
 async function searchLocalIndex(
   params: FileSearchParams,
+  connectionIds: string[],
 ): Promise<FileSearchResult[]> {
-  // TODO: Query the database file index with text search on name and path
-  // TODO: Apply filters (mimeType, pathPrefix, provider)
-  // TODO: Compute a basic relevance score
+  const where: Record<string, unknown> = {
+    connectionId: { in: connectionIds },
+    isFolder: false,
+  };
 
-  void params;
-  throw new Error("Not implemented: searchLocalIndex");
+  // Name search with contains (case-insensitive via Prisma)
+  if (params.query) {
+    where.name = { contains: params.query, mode: "insensitive" };
+  }
+  if (params.mimeType) {
+    where.mimeType = params.mimeType;
+  }
+  if (params.pathPrefix) {
+    where.path = { startsWith: params.pathPrefix };
+  }
+
+  const files = await prisma.fileManifest.findMany({
+    where,
+    include: { connection: { select: { provider: true } } },
+    orderBy: { lastModified: "desc" },
+    take: params.maxResults ?? 20,
+  });
+
+  return files.map((file) => {
+    const normalized: NormalizedFile = {
+      id: file.id,
+      providerFileId: file.providerFileId,
+      provider: file.connection.provider as unknown as FileProvider,
+      connectionId: file.connectionId,
+      name: file.name,
+      path: file.path,
+      mimeType: file.mimeType ?? "application/octet-stream",
+      size: Number(file.size ?? 0),
+      lastModifiedAt: file.lastModified ?? new Date(),
+      webUrl: file.webViewLink ?? undefined,
+      isFolder: file.isFolder,
+    };
+
+    // Basic relevance scoring: exact name match = high, contains = medium
+    const queryLower = (params.query ?? "").toLowerCase();
+    const nameLower = file.name.toLowerCase();
+    let relevance = 0.5;
+    if (nameLower === queryLower) relevance = 1.0;
+    else if (nameLower.startsWith(queryLower)) relevance = 0.8;
+    else if (nameLower.includes(queryLower)) relevance = 0.6;
+
+    return { file: normalized, relevance };
+  });
 }

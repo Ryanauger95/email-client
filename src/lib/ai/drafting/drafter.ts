@@ -13,25 +13,10 @@ import {
   DRAFTING_SYSTEM_PROMPT,
   buildDraftingUserPrompt,
 } from "./prompts";
+import { log } from "@/lib/utils/logger";
 
 /**
  * Generate a draft reply for an email thread.
- *
- * @param thread - The thread to reply to, with all messages
- * @param profile - The user's writing style profile
- * @param provider - The LLM provider to use for generation
- * @param options - Optional customization parameters
- * @returns The generated draft result
- *
- * @example
- * ```ts
- * const provider = await getDefaultProvider(userId);
- * const profile = await db.userProfile.findUnique({ where: { userId } });
- * const draft = await generateDraft(thread, profile, provider, {
- *   tone: "formal",
- *   keyPoints: ["Confirm the meeting time", "Ask about budget"],
- * });
- * ```
  */
 export async function generateDraft(
   thread: {
@@ -48,62 +33,118 @@ export async function generateDraft(
   provider: BaseLLMProvider,
   options?: DraftOptions,
 ): Promise<DraftResult> {
-  // TODO: Build the user prompt from thread, profile, and options
-  // TODO: Send the prompt to the LLM with JSON mode enabled
-  // TODO: Parse the JSON response into a DraftResult
-  // TODO: Validate the response shape
-  // TODO: Track token usage for cost monitoring
-  //
-  // Implementation outline:
-  //   const userPrompt = buildDraftingUserPrompt(thread, profile, options);
-  //   const response = await provider.chat(
-  //     [
-  //       { role: "system", content: DRAFTING_SYSTEM_PROMPT },
-  //       { role: "user", content: userPrompt },
-  //     ],
-  //     { jsonMode: true, temperature: 0.3 },
-  //   );
-  //   const result = JSON.parse(response.content) as DraftResult;
-  //   result.tokensUsed = response.usage.totalTokens;
-  //   return result;
+  log.info("Generating draft reply", {
+    userId: profile.userId,
+    threadSubject: thread.subject,
+    messageCount: thread.messages.length,
+  });
 
-  void thread;
-  void profile;
-  void provider;
-  void options;
-  void DRAFTING_SYSTEM_PROMPT;
-  void buildDraftingUserPrompt;
-  throw new Error("Not implemented: generateDraft");
+  const userPrompt = buildDraftingUserPrompt(thread, profile, options);
+
+  const response = await provider.chat(
+    [
+      { role: "system", content: DRAFTING_SYSTEM_PROMPT },
+      { role: "user", content: userPrompt },
+    ],
+    { jsonMode: true, temperature: 0.3, maxTokens: 2048 },
+  );
+
+  try {
+    const parsed = JSON.parse(response.content) as {
+      body?: string;
+      subject?: string;
+      confidence?: number;
+      reasoning?: string;
+      alternatives?: Array<{ original: string; alternative: string }>;
+    };
+
+    const result: DraftResult = {
+      body: parsed.body ?? response.content,
+      subject: parsed.subject ?? undefined,
+      confidence: typeof parsed.confidence === "number" ? parsed.confidence : 0.7,
+      reasoning: parsed.reasoning ?? "",
+      alternatives: parsed.alternatives ?? [],
+      tokensUsed: response.usage?.totalTokens ?? 0,
+    };
+
+    log.info("Draft generated successfully", {
+      userId: profile.userId,
+      tokensUsed: result.tokensUsed,
+      confidence: result.confidence,
+    });
+
+    return result;
+  } catch {
+    // If JSON parsing fails, treat the whole response as the draft body
+    log.warn("Failed to parse draft response as JSON, using raw content");
+    return {
+      body: response.content,
+      confidence: 0.5,
+      reasoning: "Response was not structured JSON",
+      alternatives: [],
+      tokensUsed: response.usage?.totalTokens ?? 0,
+    };
+  }
 }
 
 /**
  * Refine an existing draft based on user feedback.
- * Uses the original draft and feedback to generate an improved version.
- *
- * @param draft - The original draft and user feedback
- * @param provider - The LLM provider to use
- * @returns The refined draft result
  */
 export async function refineDraft(
   draft: DraftFeedback,
   provider: BaseLLMProvider,
 ): Promise<DraftResult> {
-  // TODO: Build a prompt that includes the original draft and feedback
-  // TODO: Instruct the LLM to modify the draft according to the feedback
-  // TODO: If specific sections are identified, focus changes on those
-  // TODO: Parse and return the refined draft
-  //
-  // Implementation outline:
-  //   const userPrompt = `Original draft:\n${draft.originalDraft}\n\n` +
-  //     `Feedback: ${draft.feedback}\n\n` +
-  //     `Please revise the draft according to the feedback.`;
-  //   const response = await provider.chat([
-  //     { role: "system", content: DRAFTING_SYSTEM_PROMPT },
-  //     { role: "user", content: userPrompt },
-  //   ], { jsonMode: true, temperature: 0.2 });
-  //   return JSON.parse(response.content);
+  log.info("Refining draft", {
+    feedbackLength: draft.feedback.length,
+    sectionsToChange: draft.sectionsToChange?.length ?? 0,
+  });
 
-  void draft;
-  void provider;
-  throw new Error("Not implemented: refineDraft");
+  const parts: string[] = [
+    `Original draft:\n${draft.originalDraft}`,
+    `\nUser feedback: ${draft.feedback}`,
+  ];
+
+  if (draft.sectionsToChange && draft.sectionsToChange.length > 0) {
+    parts.push("\nSpecific sections to change:");
+    for (const section of draft.sectionsToChange) {
+      parts.push(`- "${section.original}" → ${section.instruction}`);
+    }
+  }
+
+  parts.push("\nPlease revise the draft according to the feedback while keeping the same writing style.");
+
+  const response = await provider.chat(
+    [
+      { role: "system", content: DRAFTING_SYSTEM_PROMPT },
+      { role: "user", content: parts.join("\n") },
+    ],
+    { jsonMode: true, temperature: 0.2, maxTokens: 2048 },
+  );
+
+  try {
+    const parsed = JSON.parse(response.content) as {
+      body?: string;
+      subject?: string;
+      confidence?: number;
+      reasoning?: string;
+      alternatives?: Array<{ original: string; alternative: string }>;
+    };
+
+    return {
+      body: parsed.body ?? response.content,
+      subject: parsed.subject ?? undefined,
+      confidence: typeof parsed.confidence === "number" ? parsed.confidence : 0.7,
+      reasoning: parsed.reasoning ?? "",
+      alternatives: parsed.alternatives ?? [],
+      tokensUsed: response.usage?.totalTokens ?? 0,
+    };
+  } catch {
+    return {
+      body: response.content,
+      confidence: 0.5,
+      reasoning: "Response was not structured JSON",
+      alternatives: [],
+      tokensUsed: response.usage?.totalTokens ?? 0,
+    };
+  }
 }

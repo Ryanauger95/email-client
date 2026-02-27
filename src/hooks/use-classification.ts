@@ -1,114 +1,105 @@
 /**
  * Classification Hooks
  *
- * Custom hooks for fetching AI classifications and triggering
- * reclassification or task completion.
+ * Custom hooks for triggering classification,
+ * completing tasks, and reclassifying threads.
  */
 
 "use client";
 
 import {
-  useQuery,
   useMutation,
   useQueryClient,
-  type UseQueryResult,
   type UseMutationResult,
 } from "@tanstack/react-query";
-import type {
-  ClassificationCategory,
-  ClassificationResult,
-} from "@/types/ai";
 
-// TODO: Replace placeholder fetchers with real API calls
-// TODO: Add polling or WebSocket subscription for classification updates
+const THREADS_QUERY_KEY = "threads";
 
-const CLASSIFICATIONS_QUERY_KEY = "classifications";
-
-/**
- * Fetch all classifications for a given account, optionally filtered by category.
- */
-export function useClassifications(
-  accountId: string,
-  category?: ClassificationCategory
-): UseQueryResult<ClassificationResult[]> {
-  return useQuery({
-    queryKey: [CLASSIFICATIONS_QUERY_KEY, accountId, category],
-    queryFn: async () => {
-      // TODO: Implement API call — GET /api/ai/classify?accountId=...&category=...
-      const params = new URLSearchParams({ accountId });
-      if (category) params.set("category", category);
-
-      const res = await fetch(`/api/ai/classify?${params.toString()}`);
-      if (!res.ok) throw new Error("Failed to fetch classifications");
-      return res.json() as Promise<ClassificationResult[]>;
-    },
-    enabled: !!accountId,
-  });
+interface ClassificationResponse {
+  classification: {
+    id: string;
+    threadId: string;
+    category: string;
+    confidence: number;
+    reasoning: string | null;
+    suggestedAction: string | null;
+  };
 }
 
 /**
- * Fetch the classification result for a specific thread.
+ * Trigger classification for a single thread.
  */
-export function useClassification(
-  threadId: string | undefined
-): UseQueryResult<ClassificationResult> {
-  return useQuery({
-    queryKey: [CLASSIFICATIONS_QUERY_KEY, threadId],
-    queryFn: async () => {
-      // TODO: Implement API call — GET /api/threads/:threadId/classify
-      const res = await fetch(`/api/threads/${threadId}/classify`);
-      if (!res.ok) throw new Error("Failed to fetch classification");
-      return res.json() as Promise<ClassificationResult>;
-    },
-    enabled: !!threadId,
-  });
-}
-
-/**
- * Mark an action-required thread as completed.
- */
-export function useCompleteTask(
-  threadId: string
-): UseMutationResult<void, Error, void> {
+export function useClassifyThread(): UseMutationResult<
+  ClassificationResponse,
+  Error,
+  string
+> {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async () => {
-      // TODO: Implement API call — POST /api/threads/:threadId/complete
-      const res = await fetch(`/api/threads/${threadId}/complete`, {
-        method: "POST",
-      });
-      if (!res.ok) throw new Error("Failed to complete task");
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: [CLASSIFICATIONS_QUERY_KEY],
-      });
-    },
-  });
-}
-
-/**
- * Trigger a reclassification of a thread (e.g. after user correction).
- */
-export function useReclassify(
-  threadId: string
-): UseMutationResult<ClassificationResult, Error, void> {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async () => {
-      // TODO: Implement API call — POST /api/threads/:threadId/classify
+    mutationFn: async (threadId: string) => {
       const res = await fetch(`/api/threads/${threadId}/classify`, {
         method: "POST",
       });
-      if (!res.ok) throw new Error("Failed to reclassify thread");
-      return res.json() as Promise<ClassificationResult>;
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error?.message || "Failed to classify thread");
+      }
+      return res.json() as Promise<ClassificationResponse>;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: [CLASSIFICATIONS_QUERY_KEY],
+      queryClient.invalidateQueries({ queryKey: [THREADS_QUERY_KEY] });
+    },
+  });
+}
+
+/**
+ * Trigger batch classification for multiple threads.
+ */
+export function useClassifyBatch(): UseMutationResult<
+  { classifications: ClassificationResponse[] },
+  Error,
+  string[]
+> {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (threadIds: string[]) => {
+      const res = await fetch("/api/ai/classify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ threadIds }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error?.message || "Failed to classify threads");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [THREADS_QUERY_KEY] });
+    },
+  });
+}
+
+/**
+ * Mark a task thread as completed.
+ */
+export function useCompleteTask(): UseMutationResult<void, Error, string> {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (threadId: string) => {
+      const res = await fetch(`/api/threads/${threadId}/complete`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error?.message || "Failed to complete task");
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [THREADS_QUERY_KEY] });
     },
   });
 }

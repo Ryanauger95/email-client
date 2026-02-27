@@ -8,6 +8,9 @@
 
 import type { ClassificationInput } from "./types";
 
+const MAX_BODY_LENGTH = 2000;
+const MAX_MESSAGES = 20;
+
 /**
  * System prompt that sets up the LLM as an email classification assistant.
  * Defines the classification categories, output format, and guidelines.
@@ -42,25 +45,38 @@ Respond in valid JSON matching this schema:
 
 /**
  * Build the user prompt containing the thread data to classify.
- *
- * @param input - The classification input data
- * @returns The formatted user prompt string
  */
 export function buildClassificationUserPrompt(
   input: ClassificationInput,
 ): string {
-  // TODO: Format the thread subject, participants, and messages into a clear prompt
-  // TODO: Include the user's email so the LLM can determine if they're in To vs CC
-  // TODO: Include timestamps to help determine urgency
-  // TODO: Truncate extremely long threads to fit within context window
-  //
-  // Implementation outline:
-  //   const messagesText = input.messages.map((m, i) =>
-  //     `--- Message ${i + 1} ---\nFrom: ${m.from}\nTo: ${m.to.join(", ")}\nCC: ${m.cc.join(", ")}\nDate: ${m.sentAt.toISOString()}\n\n${m.body}`
-  //   ).join("\n\n");
-  //
-  //   return `Classify the following email thread.\n\nMy email: ${input.userEmail}\nSubject: ${input.subject}\n\n${messagesText}`;
+  const messages = input.messages.slice(-MAX_MESSAGES);
 
-  void input;
-  throw new Error("Not implemented: buildClassificationUserPrompt");
+  const messagesText = messages
+    .map((m, i) => {
+      const body =
+        m.body.length > MAX_BODY_LENGTH
+          ? m.body.slice(0, MAX_BODY_LENGTH) + "\n[...truncated]"
+          : m.body;
+
+      return [
+        `--- Message ${i + 1} ---`,
+        `From: ${m.from}`,
+        `To: ${m.to.join(", ")}`,
+        m.cc.length > 0 ? `CC: ${m.cc.join(", ")}` : null,
+        `Date: ${m.sentAt.toISOString()}`,
+        "",
+        body,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    })
+    .join("\n\n");
+
+  return `Classify the following email thread.
+
+My email: ${input.userEmail}
+Subject: ${input.subject}
+Total messages: ${input.messages.length}${input.messages.length > MAX_MESSAGES ? ` (showing last ${MAX_MESSAGES})` : ""}
+
+${messagesText}`;
 }

@@ -29,32 +29,49 @@ Respond with a JSON object:
   "alternatives": [{ "id": "string", "name": "string", "email": "string", "reasoning": "string", "confidence": 0.0-1.0 }]
 }`;
 
+const MAX_BODY_LENGTH = 1500;
+const MAX_MESSAGES = 10;
+
 /**
  * Build the user prompt for delegation matching.
- *
- * @param input - The delegation input data
- * @returns The formatted user prompt string
  */
 export function buildDelegationUserPrompt(input: DelegationInput): string {
-  // TODO: Format the thread context (subject, messages)
-  // TODO: List each direct report with their profile details
-  // TODO: Include the user's own title for context
-  // TODO: Truncate long threads to fit context window
-  //
-  // Implementation outline:
-  //   let prompt = `I need to decide whether to delegate this email and if so, to whom.\n\n`;
-  //   prompt += `My role: ${input.userTitle}\n\n`;
-  //   prompt += `Email thread subject: ${input.subject}\n\n`;
-  //   prompt += formatMessages(input.messages);
-  //   prompt += `\n\nMy team members:\n`;
-  //   for (const dr of input.directReports) {
-  //     prompt += `- ${dr.name} (${dr.title})\n`;
-  //     prompt += `  Expertise: ${dr.expertise.join(", ")}\n`;
-  //     prompt += `  Workload: ${Math.round(dr.currentWorkload * 100)}%\n`;
-  //     prompt += `  Role: ${dr.roleDescription}\n\n`;
-  //   }
-  //   return prompt;
+  const parts: string[] = [];
 
-  void input;
-  throw new Error("Not implemented: buildDelegationUserPrompt");
+  parts.push("I need to decide whether to delegate this email and if so, to whom.");
+  parts.push(`\nMy role: ${input.userTitle}`);
+  parts.push(`\n## Email Thread\nSubject: ${input.subject}`);
+
+  const messages = input.messages.slice(-MAX_MESSAGES);
+  if (messages.length < input.messages.length) {
+    parts.push(`(Showing ${messages.length} of ${input.messages.length} messages)`);
+  }
+
+  for (const msg of messages) {
+    const date = msg.sentAt.toISOString().split("T")[0];
+    let body = msg.body;
+    if (body.length > MAX_BODY_LENGTH) {
+      body = body.slice(0, MAX_BODY_LENGTH) + "\n[...truncated]";
+    }
+    parts.push(`\n--- From: ${msg.from} | Date: ${date} ---\n${body}`);
+  }
+
+  parts.push("\n## My Team Members");
+  for (const dr of input.directReports) {
+    parts.push(`\n### ${dr.name} (ID: ${dr.id})`);
+    parts.push(`  Email: ${dr.email}`);
+    parts.push(`  Title: ${dr.title}`);
+    if (dr.expertise.length > 0) {
+      parts.push(`  Expertise: ${dr.expertise.join(", ")}`);
+    }
+    parts.push(`  Workload: ${Math.round(dr.currentWorkload * 100)}%`);
+    if (dr.roleDescription) {
+      parts.push(`  Role description: ${dr.roleDescription}`);
+    }
+  }
+
+  parts.push("\n## Task");
+  parts.push("Analyze the email thread above and recommend the best team member to handle it, or indicate if I should handle it myself.");
+
+  return parts.join("\n");
 }

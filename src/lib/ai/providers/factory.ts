@@ -10,16 +10,26 @@ import { BaseLLMProvider, type LLMProviderConfig } from "./base";
 import { OpenAIProvider } from "./openai";
 import { AnthropicProvider } from "./anthropic";
 import { GoogleAIProvider } from "./google";
+import { decrypt } from "@/lib/encryption";
+import { prisma } from "@/lib/db";
+import { NotFoundError, ProviderError } from "@/lib/utils/errors";
 
 /** Supported LLM provider identifiers */
 export type LLMProviderType = "openai" | "anthropic" | "google";
+
+/** Default models per provider */
+const DEFAULT_MODELS: Record<LLMProviderType, string> = {
+  openai: "gpt-4o",
+  anthropic: "claude-sonnet-4-20250514",
+  google: "gemini-1.5-pro",
+};
 
 /** Shape of the LlmConfiguration database record */
 export interface LlmConfigurationRecord {
   id: string;
   userId: string;
-  provider: LLMProviderType;
-  model: string;
+  provider: string;
+  model: string | null;
   apiKey: string;
   baseUrl?: string | null;
   isDefault: boolean;
@@ -27,63 +37,51 @@ export interface LlmConfigurationRecord {
 
 /**
  * Create an LLM provider instance from a configuration record.
- *
- * @param config - The LLM configuration from the database
- * @returns An instance of the appropriate LLM provider
- * @throws Error if the provider type is not supported
- *
- * @example
- * ```ts
- * const llmConfig = await db.llmConfiguration.findFirst({
- *   where: { userId, isDefault: true },
- * });
- * const provider = createLLMProvider(llmConfig);
- * const response = await provider.chat(messages);
- * ```
  */
 export function createLLMProvider(
   config: LlmConfigurationRecord,
 ): BaseLLMProvider {
-  // TODO: Decrypt the API key from the config before using it
-  // TODO: Build the LLMProviderConfig from the database record
-  // TODO: Return the correct provider instance
-  //
-  // Implementation:
-  //   const providerConfig: LLMProviderConfig = {
-  //     apiKey: decrypt(config.apiKey),
-  //     model: config.model,
-  //     baseUrl: config.baseUrl ?? undefined,
-  //   };
-  //
-  //   switch (config.provider) {
-  //     case "openai":
-  //       return new OpenAIProvider(providerConfig);
-  //     case "anthropic":
-  //       return new AnthropicProvider(providerConfig);
-  //     case "google":
-  //       return new GoogleAIProvider(providerConfig);
-  //     default:
-  //       throw new ProviderError(`Unsupported LLM provider: ${config.provider}`);
-  //   }
+  const providerType = config.provider as LLMProviderType;
+  const decryptedKey = decrypt(config.apiKey);
+  const model =
+    config.model ?? DEFAULT_MODELS[providerType] ?? "gpt-4o";
 
-  void config;
-  throw new Error("Not implemented: createLLMProvider");
+  const providerConfig: LLMProviderConfig = {
+    apiKey: decryptedKey,
+    model,
+    baseUrl: config.baseUrl ?? undefined,
+  };
+
+  switch (providerType) {
+    case "openai":
+      return new OpenAIProvider(providerConfig);
+    case "anthropic":
+      return new AnthropicProvider(providerConfig);
+    case "google":
+      return new GoogleAIProvider(providerConfig);
+    default:
+      throw new ProviderError(
+        config.provider,
+        `Unsupported LLM provider: ${config.provider}`,
+      );
+  }
 }
 
 /**
  * Get the default LLM provider for a user.
- *
- * @param userId - The user's ID
- * @returns The default LLM provider instance
- * @throws Error if no default provider is configured
  */
 export async function getDefaultProvider(
   userId: string,
 ): Promise<BaseLLMProvider> {
-  // TODO: Query the database for the user's default LLM configuration
-  // TODO: If none found, throw a meaningful error guiding the user to settings
-  // TODO: Return createLLMProvider(config)
+  const config = await prisma.llmConfiguration.findFirst({
+    where: { userId, isDefault: true, isActive: true },
+  });
 
-  void userId;
-  throw new Error("Not implemented: getDefaultProvider");
+  if (!config) {
+    throw new NotFoundError(
+      "LLM configuration not found. Please configure an AI provider in Settings → AI.",
+    );
+  }
+
+  return createLLMProvider(config);
 }

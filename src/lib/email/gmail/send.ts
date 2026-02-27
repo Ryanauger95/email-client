@@ -6,6 +6,9 @@
  */
 
 import type { GmailMessage } from "./types";
+import { GmailClient } from "./client";
+import { log } from "@/lib/utils/logger";
+import { ProviderError } from "@/lib/utils/errors";
 
 /** Parameters for composing and sending an email */
 export interface SendGmailParams {
@@ -40,67 +43,156 @@ interface GmailAccountCredentials {
   emailAddress: string;
 }
 
-/**
- * Send an email via the Gmail API.
- *
- * @param account - The account credentials to send from
- * @param message - The message parameters
- * @returns The sent message as returned by Gmail
- */
-export async function sendGmailMessage(
-  account: GmailAccountCredentials,
-  message: SendGmailParams,
-): Promise<GmailMessage> {
-  // TODO: Build a RFC 2822 MIME message from the params
-  // TODO: Base64url-encode the raw message
-  // TODO: POST to /users/me/messages/send with the raw message
-  // TODO: If threadId is provided, include it to keep the thread together
-  // TODO: Handle token refresh if needed
-  // TODO: Return the sent message
-
-  void account;
-  void message;
-  throw new Error("Not implemented: sendGmailMessage");
-}
+const GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1";
 
 /**
- * Create a draft in the user's Gmail account.
- *
- * @param account - The account credentials
- * @param draft - The draft message parameters
- * @returns The created draft's message data
+ * Base64url-encode a string (RFC 4648 §5).
  */
-export async function createGmailDraft(
-  account: GmailAccountCredentials,
-  draft: CreateGmailDraftParams,
-): Promise<{ draftId: string; message: GmailMessage }> {
-  // TODO: Build a RFC 2822 MIME message from the params
-  // TODO: Base64url-encode the raw message
-  // TODO: POST to /users/me/drafts with the message
-  // TODO: Return the draft ID and message data
-
-  void account;
-  void draft;
-  throw new Error("Not implemented: createGmailDraft");
+function base64urlEncode(str: string): string {
+  return Buffer.from(str, "utf-8")
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 /**
  * Build a RFC 2822 formatted email message string.
- *
- * @param params - The message parameters
- * @param fromAddress - The sender's email address
- * @returns The formatted MIME message string
  */
 function buildMimeMessage(
   params: SendGmailParams | CreateGmailDraftParams,
   fromAddress: string,
 ): string {
-  // TODO: Construct headers (From, To, Cc, Bcc, Subject, Content-Type)
-  // TODO: Add In-Reply-To and References headers for replies
-  // TODO: Add MIME-Version header
-  // TODO: Combine headers and body with proper line endings
+  const lines: string[] = [];
 
-  void params;
-  void fromAddress;
-  throw new Error("Not implemented: buildMimeMessage");
+  lines.push(`From: ${fromAddress}`);
+  lines.push(`To: ${params.to.join(", ")}`);
+  if (params.cc && params.cc.length > 0) {
+    lines.push(`Cc: ${params.cc.join(", ")}`);
+  }
+  if (params.bcc && params.bcc.length > 0) {
+    lines.push(`Bcc: ${params.bcc.join(", ")}`);
+  }
+  lines.push(`Subject: ${params.subject}`);
+  lines.push("MIME-Version: 1.0");
+
+  // Reply headers
+  if ("inReplyTo" in params && params.inReplyTo) {
+    lines.push(`In-Reply-To: ${params.inReplyTo}`);
+    lines.push(`References: ${params.inReplyTo}`);
+  }
+
+  const contentType = params.contentType === "html" ? "text/html" : "text/plain";
+  lines.push(`Content-Type: ${contentType}; charset=UTF-8`);
+
+  // Blank line separates headers from body
+  lines.push("");
+  lines.push(params.body);
+
+  return lines.join("\r\n");
+}
+
+/**
+ * Make an authenticated request to Gmail API with token refresh on 401.
+ */
+async function gmailRequest<T>(
+  path: string,
+  account: GmailAccountCredentials,
+  options: RequestInit,
+): Promise<{ data: T; newAccessToken?: string }> {
+  const url = `${GMAIL_API_BASE}${path}`;
+
+  const doFetch = (token: string) =>
+    fetch(url, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+    });
+
+  let response = await doFetch(account.accessToken);
+  let newAccessToken: string | undefined;
+
+  if (response.status === 401 && account.refreshToken) {
+    log.info("Gmail send: access token expired, refreshing");
+    const client = new GmailClient(account.accessToken, account.refreshToken);
+    const refreshed = await client.refreshAccessToken();
+    newAccessToken = refreshed;
+    response = await doFetch(refreshed);
+  }
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+    log.error("Gmail send request failed", { status: response.status, body: errorBody });
+    throw new ProviderError("Gmail", `Send failed with status ${response.status}: ${errorBody}`);
+  }
+
+  const data = (await response.json()) as T;
+  return { data, newAccessToken };
+}
+
+/**
+ * Send an email via the Gmail API.
+ */
+export async function sendGmailMessage(
+  account: GmailAccountCredentials,
+  message: SendGmailParams,
+): Promise<GmailMessage> {
+  log.info("Sending Gmail message", {
+    to: message.to,
+    subject: message.subject,
+    hasThreadId: !!message.threadId,
+  });
+
+  const raw = base64urlEncode(buildMimeMessage(message, account.emailAddress));
+
+  const body: Record<string, string> = { raw };
+  if (message.threadId) {
+    body.threadId = message.threadId;
+  }
+
+  const { data } = await gmailRequest<GmailMessage>(
+    "/users/me/messages/send",
+    account,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+
+  log.info("Gmail message sent", { messageId: data.id, threadId: data.threadId });
+  return data;
+}
+
+/**
+ * Create a draft in the user's Gmail account.
+ */
+export async function createGmailDraft(
+  account: GmailAccountCredentials,
+  draft: CreateGmailDraftParams,
+): Promise<{ draftId: string; message: GmailMessage }> {
+  log.info("Creating Gmail draft", { subject: draft.subject });
+
+  const raw = base64urlEncode(buildMimeMessage(draft, account.emailAddress));
+
+  const body: Record<string, unknown> = {
+    message: { raw },
+  };
+  if (draft.threadId) {
+    (body.message as Record<string, string>).threadId = draft.threadId;
+  }
+
+  const { data } = await gmailRequest<{ id: string; message: GmailMessage }>(
+    "/users/me/drafts",
+    account,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+
+  log.info("Gmail draft created", { draftId: data.id });
+  return { draftId: data.id, message: data.message };
 }

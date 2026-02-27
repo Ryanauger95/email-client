@@ -21,17 +21,10 @@ import type {
   CreateDelegationParams,
 } from "@/types/delegation";
 
-// TODO: Replace placeholder fetchers with real API calls
-// TODO: Add real-time delegation status updates via WebSocket
-
 const DELEGATIONS_QUERY_KEY = "delegations";
 
-/**
- * Filters for querying delegations.
- */
 interface DelegationFilters {
   status?: DelegationStatus;
-  delegateId?: string;
   limit?: number;
   offset?: number;
 }
@@ -40,15 +33,13 @@ interface DelegationFilters {
  * Fetch a list of delegations with optional filters.
  */
 export function useDelegations(
-  filters?: DelegationFilters
+  filters?: DelegationFilters,
 ): UseQueryResult<Delegation[]> {
   return useQuery({
     queryKey: [DELEGATIONS_QUERY_KEY, filters],
     queryFn: async () => {
-      // TODO: Implement API call — GET /api/delegation?filters=...
       const params = new URLSearchParams();
       if (filters?.status) params.set("status", filters.status);
-      if (filters?.delegateId) params.set("delegateId", filters.delegateId);
       if (filters?.limit) params.set("limit", String(filters.limit));
       if (filters?.offset) params.set("offset", String(filters.offset));
 
@@ -63,12 +54,11 @@ export function useDelegations(
  * Fetch a single delegation by ID.
  */
 export function useDelegation(
-  id: string | undefined
+  id: string | undefined,
 ): UseQueryResult<Delegation> {
   return useQuery({
     queryKey: [DELEGATIONS_QUERY_KEY, id],
     queryFn: async () => {
-      // TODO: Implement API call — GET /api/delegation/:id
       const res = await fetch(`/api/delegation/${id}`);
       if (!res.ok) throw new Error("Failed to fetch delegation");
       return res.json() as Promise<Delegation>;
@@ -89,7 +79,6 @@ export function useCreateDelegation(): UseMutationResult<
 
   return useMutation({
     mutationFn: async (params: CreateDelegationParams) => {
-      // TODO: Implement API call — POST /api/delegation
       const res = await fetch("/api/delegation", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -105,22 +94,20 @@ export function useCreateDelegation(): UseMutationResult<
 }
 
 /**
- * Approve (or reject) a delegation.
+ * Approve a delegation and send the delegation email.
  */
 export function useApproveDelegation(
-  id: string
-): UseMutationResult<void, Error, boolean> {
+  id: string,
+): UseMutationResult<Delegation, Error, void> {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (approved: boolean) => {
-      // TODO: Implement API call — POST /api/delegation/:id/approve
+    mutationFn: async () => {
       const res = await fetch(`/api/delegation/${id}/approve`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approved }),
       });
       if (!res.ok) throw new Error("Failed to approve delegation");
+      return res.json() as Promise<Delegation>;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [DELEGATIONS_QUERY_KEY] });
@@ -132,18 +119,17 @@ export function useApproveDelegation(
  * Get an AI-powered suggestion for who to delegate a thread to.
  */
 export function useSuggestDelegate(
-  threadId: string
-): UseQueryResult<DelegationSuggestion> {
-  return useQuery({
-    queryKey: ["delegation-suggestion", threadId],
-    queryFn: async () => {
-      // TODO: Implement API call — GET /api/ai/suggest-delegate?threadId=...
-      const res = await fetch(
-        `/api/ai/suggest-delegate?threadId=${threadId}`
-      );
-      if (!res.ok) throw new Error("Failed to fetch delegation suggestion");
+  threadId: string,
+): UseMutationResult<DelegationSuggestion, Error, void> {
+  return useMutation({
+    mutationFn: async () => {
+      const res = await fetch("/api/ai/suggest-delegate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ threadId }),
+      });
+      if (!res.ok) throw new Error("Failed to get delegation suggestion");
       return res.json() as Promise<DelegationSuggestion>;
     },
-    enabled: !!threadId,
   });
 }

@@ -33,14 +33,15 @@ Respond with a JSON object:
   "alternatives": [{ "original": "...", "alternative": "..." }]
 }`;
 
+/** Max body length per message to avoid exceeding context window */
+const MAX_BODY_LENGTH = 2000;
+
+/** Max number of messages to include from the thread */
+const MAX_MESSAGES = 20;
+
 /**
  * Build the user prompt for draft generation, including the thread
  * context, user profile, and any additional options.
- *
- * @param thread - The thread to reply to
- * @param profile - The user's writing style profile
- * @param options - Optional customization parameters
- * @returns The formatted user prompt string
  */
 export function buildDraftingUserPrompt(
   thread: {
@@ -56,26 +57,81 @@ export function buildDraftingUserPrompt(
   profile: ProfileData,
   options?: DraftOptions,
 ): string {
-  // TODO: Format the thread messages into a readable conversation
-  // TODO: Include the user's profile summary and style characteristics
-  // TODO: Include any option overrides (tone, length, key points)
-  // TODO: Include file context snippets if provided
-  // TODO: Truncate long threads to fit context window
-  //
-  // Implementation outline:
-  //   let prompt = `Write a reply to this email thread.\n\n`;
-  //   prompt += `My writing style: ${profile.styleSummary}\n`;
-  //   prompt += `Formality: ${profile.tone.formalityScore}/1.0\n`;
-  //   prompt += `Common greetings: ${profile.tone.greetingStyles.join(", ")}\n`;
-  //   prompt += `Common sign-offs: ${profile.tone.signOffStyles.join(", ")}\n\n`;
-  //   prompt += `Thread subject: ${thread.subject}\n\n`;
-  //   prompt += formatMessages(thread.messages);
-  //   if (options?.keyPoints) prompt += `\nKey points to address: ${options.keyPoints.join(", ")}`;
-  //   if (options?.fileContext) prompt += `\nRelevant files:\n${formatFileContext(options.fileContext)}`;
-  //   return prompt;
+  const parts: string[] = [];
 
-  void thread;
-  void profile;
-  void options;
-  throw new Error("Not implemented: buildDraftingUserPrompt");
+  // Writing style section
+  parts.push("## My Writing Style");
+  parts.push(`Style summary: ${profile.styleSummary}`);
+  parts.push(`Formality: ${profile.tone.formalityScore.toFixed(1)}/1.0`);
+  if (profile.tone.toneLabels.length > 0) {
+    parts.push(`Tone: ${profile.tone.toneLabels.join(", ")}`);
+  }
+  if (profile.tone.greetingStyles.length > 0) {
+    parts.push(`My typical greetings: ${profile.tone.greetingStyles.join(", ")}`);
+  }
+  if (profile.tone.signOffStyles.length > 0) {
+    parts.push(`My typical sign-offs: ${profile.tone.signOffStyles.join(", ")}`);
+  }
+  if (profile.patterns.commonPhrases.length > 0) {
+    parts.push(`Phrases I commonly use: ${profile.patterns.commonPhrases.slice(0, 8).join(", ")}`);
+  }
+  parts.push(`I typically write ${profile.patterns.averageEmailLength > 150 ? "longer" : "concise"} emails.`);
+  if (profile.patterns.usesBulletPoints) {
+    parts.push("I often use bullet points.");
+  }
+
+  // Option overrides
+  if (options?.tone) {
+    parts.push(`\n## Tone Override\nWrite this reply in a ${options.tone} tone.`);
+  }
+  if (options?.length) {
+    const lengthGuide = {
+      short: "Keep the reply brief — 1-2 sentences.",
+      medium: "Write a moderate-length reply — one paragraph.",
+      long: "Write a detailed, thorough reply.",
+    };
+    parts.push(`\n## Length\n${lengthGuide[options.length]}`);
+  }
+  if (options?.includeGreeting === false) {
+    parts.push("Do NOT include a greeting.");
+  }
+  if (options?.includeSignOff === false) {
+    parts.push("Do NOT include a sign-off.");
+  }
+  if (options?.keyPoints && options.keyPoints.length > 0) {
+    parts.push(`\n## Key Points to Address\n${options.keyPoints.map((p) => `- ${p}`).join("\n")}`);
+  }
+  if (options?.additionalInstructions) {
+    parts.push(`\n## Additional Instructions\n${options.additionalInstructions}`);
+  }
+  if (options?.fileContext && options.fileContext.length > 0) {
+    parts.push("\n## Relevant File Context");
+    for (const file of options.fileContext) {
+      parts.push(`### ${file.filename}\n${file.snippet}`);
+    }
+  }
+
+  // Thread context
+  parts.push(`\n## Email Thread\nSubject: ${thread.subject}`);
+  parts.push(`My email address: ${thread.userEmail}`);
+
+  // Include recent messages (most recent last)
+  const messages = thread.messages.slice(-MAX_MESSAGES);
+  if (messages.length < thread.messages.length) {
+    parts.push(`(Showing ${messages.length} of ${thread.messages.length} messages)`);
+  }
+
+  for (const msg of messages) {
+    const direction = msg.from === thread.userEmail ? "(me)" : msg.from;
+    const date = msg.sentAt.toISOString().split("T")[0];
+    let body = msg.body;
+    if (body.length > MAX_BODY_LENGTH) {
+      body = body.slice(0, MAX_BODY_LENGTH) + "\n[...truncated]";
+    }
+    parts.push(`\n--- From: ${direction} | To: ${msg.to.join(", ")} | Date: ${date} ---\n${body}`);
+  }
+
+  parts.push("\n## Task\nWrite a reply from me to the most recent message in this thread. Match my writing style exactly.");
+
+  return parts.join("\n");
 }

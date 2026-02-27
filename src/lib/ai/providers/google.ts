@@ -5,6 +5,7 @@
  * Supports Gemini Pro, Gemini Ultra, and other Google AI models.
  */
 
+import { GoogleGenerativeAI } from "@google/generative-ai";
 import {
   BaseLLMProvider,
   type LLMMessage,
@@ -12,61 +13,96 @@ import {
   type LLMResponse,
   type LLMProviderConfig,
 } from "./base";
+import { ProviderError } from "@/lib/utils/errors";
 
-/**
- * Google AI-specific provider implementation.
- * Uses the Google Generative AI (Gemini) API.
- */
 export class GoogleAIProvider extends BaseLLMProvider {
-  private readonly baseUrl: string;
+  private genAI: GoogleGenerativeAI;
 
   constructor(config: LLMProviderConfig) {
     super(config);
-    this.baseUrl =
-      config.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta";
+    this.genAI = new GoogleGenerativeAI(config.apiKey);
   }
 
-  /**
-   * Send a single prompt as a completion request.
-   * Internally wraps it as a single-user-message chat request.
-   */
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
-    // TODO: Wrap the prompt in a user message and call this.chat()
-
-    void prompt;
-    void options;
-    throw new Error("Not implemented: GoogleAIProvider.complete");
+    return this.chat([{ role: "user", content: prompt }], options);
   }
 
-  /**
-   * Send a multi-turn chat conversation to the Google Generative AI API.
-   */
   async chat(
     messages: LLMMessage[],
     options?: LLMOptions,
   ): Promise<LLMResponse> {
-    // TODO: Import Google Generative AI SDK or use fetch
-    // TODO: Map LLMMessage[] to Google's content format:
-    //       { contents: [{ role: "user"|"model", parts: [{ text: "..." }] }] }
-    // TODO: Map "assistant" role to "model" for Google's API
-    // TODO: Handle system messages via systemInstruction parameter
-    // TODO: Apply generation config (maxOutputTokens, temperature, topP, stopSequences)
-    // TODO: Parse the response into LLMResponse format
-    // TODO: Handle rate limiting with exponential backoff
-    //
-    // Implementation outline:
-    //   const url = `${this.baseUrl}/models/${this.config.model}:generateContent?key=${this.config.apiKey}`;
-    //   const response = await fetch(url, {
-    //     method: "POST",
-    //     headers: { "Content-Type": "application/json" },
-    //     body: JSON.stringify({
-    //       contents: mappedMessages,
-    //       generationConfig: { maxOutputTokens, temperature, ... },
-    //     }),
-    //   });
+    const merged = { ...this.config.defaultOptions, ...options };
 
-    void messages;
-    void options;
-    throw new Error("Not implemented: GoogleAIProvider.chat");
+    // Extract system instruction from messages
+    const systemParts = messages
+      .filter((m) => m.role === "system")
+      .map((m) => m.content);
+    const systemInstruction = systemParts.length
+      ? systemParts.join("\n\n")
+      : undefined;
+
+    // Map messages to Google's content format, skipping system messages
+    const contents = messages
+      .filter((m) => m.role !== "system")
+      .map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }],
+      }));
+
+    try {
+      const model = this.genAI.getGenerativeModel({
+        model: this.config.model,
+        ...(systemInstruction ? { systemInstruction } : {}),
+        generationConfig: {
+          maxOutputTokens: merged.maxTokens,
+          temperature: merged.temperature,
+          topP: merged.topP,
+          stopSequences: merged.stopSequences,
+          ...(merged.jsonMode
+            ? { responseMimeType: "application/json" }
+            : {}),
+        },
+      });
+
+      const result = await model.generateContent({ contents });
+      const response = result.response;
+      const text = response.text();
+      const usage = response.usageMetadata;
+
+      return {
+        content: text,
+        finishReason: this.mapFinishReason(
+          response.candidates?.[0]?.finishReason,
+        ),
+        usage: {
+          promptTokens: usage?.promptTokenCount ?? 0,
+          completionTokens: usage?.candidatesTokenCount ?? 0,
+          totalTokens: usage?.totalTokenCount ?? 0,
+        },
+        model: this.config.model,
+      };
+    } catch (error) {
+      if (error instanceof ProviderError) throw error;
+      throw new ProviderError(
+        "Google AI",
+        error instanceof Error ? error.message : "Unknown error",
+        error instanceof Error ? error : undefined,
+      );
+    }
+  }
+
+  private mapFinishReason(
+    reason: string | undefined,
+  ): LLMResponse["finishReason"] {
+    switch (reason) {
+      case "STOP":
+        return "stop";
+      case "MAX_TOKENS":
+        return "length";
+      case "SAFETY":
+        return "content_filter";
+      default:
+        return "stop";
+    }
   }
 }

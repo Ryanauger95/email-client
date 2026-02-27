@@ -11,68 +11,165 @@ import type {
   ClassifyBatchJobPayload,
   ClassifyJobResult,
 } from "../types";
+import { prisma } from "@/lib/db";
+import { getDefaultProvider } from "@/lib/ai/providers/factory";
+import { classifyThread, classifyThreadsBatch } from "@/lib/ai/classification/classifier";
+import type { ClassificationInput } from "@/lib/ai/classification/types";
+import { log } from "@/lib/utils/logger";
 
-// TODO: Import Job type from "bullmq"
-// import type { Job } from "bullmq";
+/**
+ * Build a ClassificationInput from a thread ID by fetching data from the DB.
+ */
+async function buildInputFromThread(
+  threadId: string,
+): Promise<ClassificationInput | null> {
+  const thread = await prisma.emailThread.findUnique({
+    where: { id: threadId },
+    include: {
+      emails: {
+        orderBy: { receivedAt: "asc" },
+        select: {
+          from: true,
+          to: true,
+          cc: true,
+          bodyText: true,
+          receivedAt: true,
+        },
+      },
+      account: { select: { email: true } },
+    },
+  });
+
+  if (!thread) return null;
+
+  return {
+    threadId: thread.id,
+    subject: thread.subject ?? "(no subject)",
+    messages: thread.emails.map((e) => ({
+      from: e.from,
+      to: e.to,
+      cc: e.cc,
+      body: e.bodyText ?? "",
+      sentAt: e.receivedAt,
+    })),
+    userEmail: thread.account.email,
+  };
+}
 
 /**
  * Process a single thread classification job.
- *
- * @param job - The BullMQ job containing the classification payload
- * @returns The classification result
  */
 export async function processClassifyJob(
   job: { data: ClassifyThreadJobPayload; id?: string },
 ): Promise<ClassifyJobResult> {
-  // TODO: Import classifyThread from "../../ai/classification/classifier"
-  // TODO: Import getDefaultProvider from "../../ai/providers/factory"
-  // TODO: Fetch the thread and its messages from the database
-  // TODO: Fetch the user's email address for context
-  // TODO: Get the user's default LLM provider
-  // TODO: Call classifyThread with the thread data
-  // TODO: Store the classification result in the database
-  // TODO: Return the result
-  //
-  // Implementation outline:
-  //   const { threadId, userId } = job.data;
-  //   log.info("Processing classification job", { jobId: job.id, threadId });
-  //
-  //   const thread = await db.thread.findUnique({
-  //     where: { id: threadId },
-  //     include: { messages: true },
-  //   });
-  //   const provider = await getDefaultProvider(userId);
-  //   const result = await classifyThread(
-  //     { threadId, subject: thread.subject, messages: thread.messages, userEmail },
-  //     provider,
-  //   );
-  //   await db.classification.upsert({
-  //     where: { threadId },
-  //     create: { threadId, ...result },
-  //     update: result,
-  //   });
-  //   return { threadId, category: result.category, priority: result.priority, confidence: result.confidence };
+  const { threadId, userId } = job.data;
+  log.info("Processing classification job", { jobId: job.id, threadId });
 
-  void job;
-  throw new Error("Not implemented: processClassifyJob");
+  const input = await buildInputFromThread(threadId);
+  if (!input) {
+    log.warn("Thread not found for classification", { threadId });
+    return { threadId, category: "summary", priority: "low", confidence: 0 };
+  }
+
+  const provider = await getDefaultProvider(userId);
+  const result = await classifyThread(input, provider);
+
+  await prisma.threadClassification.upsert({
+    where: { threadId },
+    update: {
+      category: result.category,
+      confidence: result.confidence,
+      reasoning: result.reasoning,
+      suggestedAction: result.suggestedActions[0]?.type ?? null,
+      modelUsed: provider.getModel(),
+    },
+    create: {
+      threadId,
+      category: result.category,
+      confidence: result.confidence,
+      reasoning: result.reasoning,
+      suggestedAction: result.suggestedActions[0]?.type ?? null,
+      modelUsed: provider.getModel(),
+    },
+  });
+
+  log.info("Classification job complete", {
+    jobId: job.id,
+    threadId,
+    category: result.category,
+  });
+
+  return {
+    threadId,
+    category: result.category,
+    priority: result.priority,
+    confidence: result.confidence,
+  };
 }
 
 /**
  * Process a batch classification job.
- *
- * @param job - The BullMQ job containing the batch payload
- * @returns Array of classification results
  */
 export async function processClassifyBatchJob(
   job: { data: ClassifyBatchJobPayload; id?: string },
 ): Promise<ClassifyJobResult[]> {
-  // TODO: Import classifyThreadsBatch from "../../ai/classification/classifier"
-  // TODO: Fetch all threads and messages from the database
-  // TODO: Get the user's default LLM provider
-  // TODO: Classify all threads in batch with concurrency control
-  // TODO: Store all results in the database
-  // TODO: Update job progress as threads are processed
+  const { threadIds, userId } = job.data;
+  log.info("Processing batch classification job", {
+    jobId: job.id,
+    count: threadIds.length,
+  });
 
-  void job;
-  throw new Error("Not implemented: processClassifyBatchJob");
+  const inputs: ClassificationInput[] = [];
+  for (const threadId of threadIds) {
+    const input = await buildInputFromThread(threadId);
+    if (input) inputs.push(input);
+  }
+
+  if (inputs.length === 0) {
+    log.warn("No threads found for batch classification", { threadIds });
+    return [];
+  }
+
+  const provider = await getDefaultProvider(userId);
+  const results = await classifyThreadsBatch(inputs, provider);
+
+  // Store all results
+  const jobResults: ClassifyJobResult[] = [];
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i];
+    const threadId = inputs[i].threadId;
+
+    await prisma.threadClassification.upsert({
+      where: { threadId },
+      update: {
+        category: result.category,
+        confidence: result.confidence,
+        reasoning: result.reasoning,
+        suggestedAction: result.suggestedActions[0]?.type ?? null,
+        modelUsed: provider.getModel(),
+      },
+      create: {
+        threadId,
+        category: result.category,
+        confidence: result.confidence,
+        reasoning: result.reasoning,
+        suggestedAction: result.suggestedActions[0]?.type ?? null,
+        modelUsed: provider.getModel(),
+      },
+    });
+
+    jobResults.push({
+      threadId,
+      category: result.category,
+      priority: result.priority,
+      confidence: result.confidence,
+    });
+  }
+
+  log.info("Batch classification job complete", {
+    jobId: job.id,
+    classified: jobResults.length,
+  });
+
+  return jobResults;
 }

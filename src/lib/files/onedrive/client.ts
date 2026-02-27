@@ -2,28 +2,21 @@
  * OneDrive / Microsoft Graph Files Client
  *
  * Wraps the Microsoft Graph API for browsing, searching, and
- * downloading OneDrive files. Used to provide file context for
- * email drafting and reference.
+ * downloading OneDrive files.
  */
 
 import type { OneDriveItem, OneDriveItemList } from "./types";
+import { ProviderError } from "@/lib/utils/errors";
+import { log } from "@/lib/utils/logger";
 
-/** OAuth2 configuration for OneDrive */
 const ONEDRIVE_OAUTH_CONFIG = {
   clientId: process.env.MICROSOFT_CLIENT_ID ?? "",
   clientSecret: process.env.MICROSOFT_CLIENT_SECRET ?? "",
   redirectUri: process.env.MICROSOFT_ONEDRIVE_REDIRECT_URI ?? "",
-  scopes: [
-    "openid",
-    "profile",
-    "Files.Read",
-    "Files.Read.All",
-    "offline_access",
-  ],
+  scopes: ["openid", "profile", "Files.Read", "Files.Read.All", "offline_access"],
   tenantId: process.env.MICROSOFT_TENANT_ID ?? "common",
 };
 
-/** Options for listing files */
 export interface ListFilesOptions {
   top?: number;
   skip?: number;
@@ -33,9 +26,6 @@ export interface ListFilesOptions {
   folderId?: string;
 }
 
-/**
- * OneDrive client using the Microsoft Graph API for file operations.
- */
 export class OneDriveClient {
   private accessToken: string;
   private refreshToken?: string;
@@ -46,90 +36,137 @@ export class OneDriveClient {
     this.refreshToken = refreshToken;
   }
 
-  /**
-   * Generate the Microsoft OAuth2 authorization URL for OneDrive access.
-   */
   static getAuthUrl(state?: string): string {
-    // TODO: Build the Microsoft identity platform authorization URL with file scopes
-
-    void state;
-    void ONEDRIVE_OAUTH_CONFIG;
-    throw new Error("Not implemented: OneDriveClient.getAuthUrl");
+    const params = new URLSearchParams({
+      client_id: ONEDRIVE_OAUTH_CONFIG.clientId,
+      redirect_uri: ONEDRIVE_OAUTH_CONFIG.redirectUri,
+      response_type: "code",
+      scope: ONEDRIVE_OAUTH_CONFIG.scopes.join(" "),
+      response_mode: "query",
+      ...(state ? { state } : {}),
+    });
+    return `https://login.microsoftonline.com/${ONEDRIVE_OAUTH_CONFIG.tenantId}/oauth2/v2.0/authorize?${params.toString()}`;
   }
 
-  /**
-   * Exchange an authorization code for access and refresh tokens.
-   */
   static async exchangeCode(
     code: string,
   ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
-    // TODO: POST to Microsoft token endpoint with the authorization code
+    const response = await fetch(
+      `https://login.microsoftonline.com/${ONEDRIVE_OAUTH_CONFIG.tenantId}/oauth2/v2.0/token`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: ONEDRIVE_OAUTH_CONFIG.clientId,
+          client_secret: ONEDRIVE_OAUTH_CONFIG.clientSecret,
+          redirect_uri: ONEDRIVE_OAUTH_CONFIG.redirectUri,
+          grant_type: "authorization_code",
+          scope: ONEDRIVE_OAUTH_CONFIG.scopes.join(" "),
+        }).toString(),
+      },
+    );
 
-    void code;
-    throw new Error("Not implemented: OneDriveClient.exchangeCode");
+    if (!response.ok) {
+      const errorBody = await response.text();
+      log.error("OneDrive token exchange failed", { status: response.status, body: errorBody });
+      throw new ProviderError("OneDrive", "Failed to exchange authorization code");
+    }
+
+    const data = await response.json();
+    return { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in };
   }
 
-  /**
-   * List files in the user's OneDrive root or a specific folder.
-   */
+  async refreshAccessToken(): Promise<string> {
+    if (!this.refreshToken) throw new ProviderError("OneDrive", "No refresh token available");
+
+    const response = await fetch(
+      `https://login.microsoftonline.com/${ONEDRIVE_OAUTH_CONFIG.tenantId}/oauth2/v2.0/token`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          refresh_token: this.refreshToken,
+          client_id: ONEDRIVE_OAUTH_CONFIG.clientId,
+          client_secret: ONEDRIVE_OAUTH_CONFIG.clientSecret,
+          grant_type: "refresh_token",
+          scope: ONEDRIVE_OAUTH_CONFIG.scopes.join(" "),
+        }).toString(),
+      },
+    );
+
+    if (!response.ok) throw new ProviderError("OneDrive", "Failed to refresh access token");
+
+    const data = await response.json();
+    this.accessToken = data.access_token;
+    if (data.refresh_token) this.refreshToken = data.refresh_token;
+    return data.access_token;
+  }
+
   async listFiles(options?: ListFilesOptions): Promise<OneDriveItemList> {
-    // TODO: GET /me/drive/root/children or /me/drive/items/{folderId}/children
-    // TODO: Apply $top, $skip, $filter, $orderby, $select query parameters
-    // TODO: Handle pagination via @odata.nextLink
+    const basePath = options?.folderId
+      ? `/me/drive/items/${encodeURIComponent(options.folderId)}/children`
+      : "/me/drive/root/children";
 
-    void options;
-    throw new Error("Not implemented: OneDriveClient.listFiles");
+    const params = new URLSearchParams();
+    if (options?.top) params.set("$top", String(options.top));
+    if (options?.skip) params.set("$skip", String(options.skip));
+    if (options?.filter) params.set("$filter", options.filter);
+    if (options?.orderBy) params.set("$orderby", options.orderBy);
+    if (options?.select && options.select.length > 0) params.set("$select", options.select.join(","));
+
+    const qs = params.toString();
+    return this.request<OneDriveItemList>(`${basePath}${qs ? `?${qs}` : ""}`);
   }
 
-  /**
-   * Get metadata for a single file/item.
-   */
   async getFile(itemId: string): Promise<OneDriveItem> {
-    // TODO: GET /me/drive/items/{itemId}
-
-    void itemId;
-    throw new Error("Not implemented: OneDriveClient.getFile");
+    return this.request<OneDriveItem>(`/me/drive/items/${encodeURIComponent(itemId)}`);
   }
 
-  /**
-   * Download a file's content.
-   */
   async downloadFile(itemId: string): Promise<ArrayBuffer> {
-    // TODO: GET /me/drive/items/{itemId}/content
-    // TODO: Follow the redirect to the download URL
-    // TODO: Return the file content as ArrayBuffer
-
-    void itemId;
-    throw new Error("Not implemented: OneDriveClient.downloadFile");
+    const url = `${this.baseUrl}/me/drive/items/${encodeURIComponent(itemId)}/content`;
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${this.accessToken}` },
+      redirect: "follow",
+    });
+    if (!response.ok) throw new ProviderError("OneDrive", `Download failed: ${response.status}`);
+    return response.arrayBuffer();
   }
 
-  /**
-   * Search files by name or content.
-   */
-  async searchFiles(
-    query: string,
-    maxResults?: number,
-  ): Promise<OneDriveItem[]> {
-    // TODO: GET /me/drive/root/search(q='{query}')
-    // TODO: Apply $top for maxResults
-
-    void query;
-    void maxResults;
-    throw new Error("Not implemented: OneDriveClient.searchFiles");
+  async searchFiles(query: string, maxResults?: number): Promise<OneDriveItem[]> {
+    const params = maxResults ? `?$top=${maxResults}` : "";
+    const data = await this.request<OneDriveItemList>(
+      `/me/drive/root/search(q='${encodeURIComponent(query)}')${params}`,
+    );
+    return data.value;
   }
 
-  /**
-   * Make an authenticated request to the Microsoft Graph API.
-   */
-  private async request<T>(
-    path: string,
-    options?: RequestInit,
-  ): Promise<T> {
-    // TODO: Fetch from baseUrl + path with Authorization bearer header
-    // TODO: On 401, attempt token refresh and retry
+  getAccessToken(): string {
+    return this.accessToken;
+  }
 
-    void path;
-    void options;
-    throw new Error("Not implemented: OneDriveClient.request");
+  private async request<T>(path: string, options?: RequestInit): Promise<T> {
+    const url = `${this.baseUrl}${path}`;
+    const doFetch = (token: string) =>
+      fetch(url, {
+        ...options,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...options?.headers },
+      });
+
+    let response = await doFetch(this.accessToken);
+
+    if (response.status === 401 && this.refreshToken) {
+      log.info("OneDrive access token expired, refreshing");
+      await this.refreshAccessToken();
+      response = await doFetch(this.accessToken);
+    }
+
+    if (!response.ok) {
+      const errorBody = await response.text();
+      log.error("OneDrive API request failed", { status: response.status, body: errorBody });
+      throw new ProviderError("OneDrive", `API request failed: ${response.status}`);
+    }
+
+    return response.json() as Promise<T>;
   }
 }

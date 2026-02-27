@@ -5,15 +5,13 @@
  * suggestions, and approval states.
  */
 
-// TODO: Add support for delegation chains (delegating a delegated item)
-
 /**
  * Status of a delegation request.
  */
 export type DelegationStatus =
   | "pending"
   | "approved"
-  | "rejected"
+  | "sent"
   | "completed"
   | "cancelled";
 
@@ -22,12 +20,14 @@ export type DelegationStatus =
  */
 export interface DirectReport {
   id: string;
-  managerId: string;
+  userId: string;
   email: string;
   name: string;
-  avatarUrl: string | null;
-  department: string | null;
   role: string | null;
+  department: string | null;
+  description: string | null;
+  skills: string[];
+  isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -37,28 +37,45 @@ export interface DirectReport {
  */
 export interface Delegation {
   id: string;
+  userId: string;
   threadId: string;
-  delegatorId: string;
-  delegateId: string;
+  directReportId: string;
   status: DelegationStatus;
-  instructions: string | null;
-  /** Summary of the thread context provided to the delegate */
-  contextSummary: string | null;
-  deadline: Date | null;
+  draftSubject: string | null;
+  draftMessage: string | null;
+  aiReasoning: string | null;
+  aiConfidence: number | null;
+  approvedAt: Date | null;
+  sentAt: Date | null;
   completedAt: Date | null;
+  sentMessageId: string | null;
   createdAt: Date;
   updatedAt: Date;
+  directReport?: DirectReport;
+  thread?: { id: string; subject: string | null };
 }
 
 /**
  * An AI-generated suggestion of whom to delegate a thread to.
  */
 export interface DelegationSuggestion {
-  threadId: string;
-  suggestedDelegateId: string;
-  suggestedDelegateName: string;
+  delegate: {
+    id: string;
+    name: string;
+    email: string;
+  };
   confidence: number;
   reasoning: string;
+  suggestedMessage: string;
+  shouldDelegate: boolean;
+  nonDelegationReason?: string;
+  alternatives: Array<{
+    id: string;
+    name: string;
+    email: string;
+    reasoning: string;
+    confidence: number;
+  }>;
 }
 
 /**
@@ -66,7 +83,9 @@ export interface DelegationSuggestion {
  */
 export interface CreateDelegationParams {
   threadId: string;
-  delegateId: string;
-  instructions?: string;
-  deadline?: Date;
+  directReportId: string;
+  draftSubject?: string;
+  draftMessage?: string;
+  aiReasoning?: string;
+  aiConfidence?: number;
 }

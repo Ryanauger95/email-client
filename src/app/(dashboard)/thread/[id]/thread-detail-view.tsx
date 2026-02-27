@@ -4,8 +4,12 @@ import * as React from "react";
 import { ThreadMessage } from "@/components/thread/thread-message";
 import { ThreadActions } from "@/components/thread/thread-actions";
 import { ComposeEditor } from "@/components/compose/compose-editor";
+import { AiDraftPanel } from "@/components/compose/ai-draft-panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useThread, useMarkThreadRead } from "@/hooks/use-threads";
+import { useActiveAccount } from "@/hooks/use-accounts";
+import type { Attachment } from "@/components/compose/attachment-picker";
+import type { SuggestedFileRef } from "@/types/ai";
 
 interface ThreadDetailViewProps {
   threadId: string;
@@ -14,7 +18,11 @@ interface ThreadDetailViewProps {
 export function ThreadDetailView({ threadId }: ThreadDetailViewProps) {
   const { data: thread, isLoading, error } = useThread(threadId);
   const markReadMutation = useMarkThreadRead();
+  const { activeAccount } = useActiveAccount();
   const hasMarkedRead = React.useRef(false);
+  const [draftContent, setDraftContent] = React.useState<string | undefined>();
+  const [attachments, setAttachments] = React.useState<Attachment[]>([]);
+  const [sendError, setSendError] = React.useState<string | null>(null);
 
   // Mark thread as read on mount when data arrives
   React.useEffect(() => {
@@ -23,6 +31,75 @@ export function ThreadDetailView({ threadId }: ThreadDetailViewProps) {
       markReadMutation.mutate({ id: thread.id, isRead: true });
     }
   }, [thread, markReadMutation]);
+
+  const handleAttachSuggested = (file: SuggestedFileRef) => {
+    // Avoid duplicates
+    if (attachments.some((a) => a.id === file.id)) return;
+    setAttachments((prev) => [
+      ...prev,
+      {
+        id: file.id,
+        name: file.name,
+        size: 0,
+        type: file.mimeType,
+        source: file.provider as "google_drive" | "onedrive",
+        providerFileId: file.id,
+        connectionId: file.connectionId,
+      },
+    ]);
+  };
+
+  const handleSend = async (data: {
+    to: string[];
+    cc: string[];
+    bcc: string[];
+    subject: string;
+    body: string;
+    attachments?: Attachment[];
+  }) => {
+    if (!activeAccount) {
+      setSendError("No active email account. Please connect one in Settings.");
+      return;
+    }
+    setSendError(null);
+
+    try {
+      const cloudAttachments = (data.attachments ?? [])
+        .filter((a) => a.source !== "local" && a.providerFileId)
+        .map((a) => ({
+          fileId: a.providerFileId!,
+          connectionId: a.connectionId!,
+          name: a.name,
+          mimeType: a.type,
+        }));
+
+      const res = await fetch("/api/emails/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountId: activeAccount.id,
+          to: data.to,
+          cc: data.cc.length > 0 ? data.cc : undefined,
+          bcc: data.bcc.length > 0 ? data.bcc : undefined,
+          subject: data.subject || thread?.subject || "(no subject)",
+          bodyHtml: `<div>${data.body.replace(/\n/g, "<br />")}</div>`,
+          bodyText: data.body,
+          replyToThreadId: threadId,
+          ...(cloudAttachments.length > 0 ? { attachments: cloudAttachments } : {}),
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error?.message || "Failed to send");
+      }
+
+      setDraftContent(undefined);
+      setAttachments([]);
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : "Failed to send");
+    }
+  };
 
   if (isLoading) {
     return (
@@ -68,8 +145,22 @@ export function ThreadDetailView({ threadId }: ThreadDetailViewProps) {
           ))}
         </div>
       </div>
-      <div className="border-t border-border p-4">
-        <ComposeEditor replyToThread={thread.id} />
+      <div className="space-y-3 border-t border-border p-4">
+        <AiDraftPanel
+          threadId={threadId}
+          onUseDraft={(draft) => setDraftContent(draft)}
+          onAttachFile={handleAttachSuggested}
+        />
+        {sendError && (
+          <p className="text-sm text-destructive">{sendError}</p>
+        )}
+        <ComposeEditor
+          replyToThread={thread.id}
+          onSend={handleSend}
+          draftContent={draftContent}
+          attachments={attachments}
+          onAttachmentsChange={setAttachments}
+        />
       </div>
     </div>
   );

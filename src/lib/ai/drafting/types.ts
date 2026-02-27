@@ -26,6 +26,18 @@ export interface DraftOptions {
   }>;
 }
 
+/** A file suggested for attachment based on thread context */
+export interface SuggestedFileRef {
+  id: string;
+  name: string;
+  path: string;
+  mimeType: string;
+  provider: string;
+  connectionId: string;
+  relevance: number;
+  webViewLink: string | null;
+}
+
 /** The result of generating a draft */
 export interface DraftResult {
   /** The generated draft text */
@@ -43,6 +55,8 @@ export interface DraftResult {
   }>;
   /** Token usage for this generation */
   tokensUsed: number;
+  /** Files suggested for attachment based on thread context */
+  suggestedFiles?: SuggestedFileRef[];
 }
 
 /** Feedback for refining a draft */

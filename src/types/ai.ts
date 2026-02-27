@@ -5,18 +5,10 @@
  * and LLM provider configuration.
  */
 
-// TODO: Refine categories based on user research and iteration
-
 /**
  * The classification categories the AI assigns to email threads.
  */
-export type ClassificationCategory =
-  | "actionRequired"
-  | "followUp"
-  | "informational"
-  | "delegatable"
-  | "spam"
-  | "newsletter";
+export type ClassificationCategory = "task" | "following" | "summary";
 
 /**
  * The result of classifying a single email thread.
@@ -27,8 +19,6 @@ export interface ClassificationResult {
   confidence: number;
   reasoning: string;
   suggestedAction: string | null;
-  /** Deadline extracted from the email, if any */
-  deadline: Date | null;
   classifiedAt: Date;
 }
 
@@ -38,45 +28,52 @@ export interface ClassificationResult {
 export interface AiProfile {
   id: string;
   userId: string;
-  /** Writing style descriptors learned from sent emails */
   writingStyle: Record<string, unknown>;
-  /** Common phrases, sign-offs, and patterns */
   commonPatterns: string[];
-  /** Tone preferences (formal, casual, etc.) */
   tonePreferences: string[];
-  /** Topics and domains the user frequently engages with */
   domainExpertise: string[];
   lastUpdatedAt: Date;
   createdAt: Date;
 }
 
 /**
+ * A file suggested for attachment based on thread context.
+ */
+export interface SuggestedFileRef {
+  id: string;
+  name: string;
+  path: string;
+  mimeType: string;
+  provider: string;
+  connectionId: string;
+  relevance: number;
+  webViewLink: string | null;
+}
+
+/**
  * The result of generating or refining a draft reply.
  */
 export interface DraftResult {
-  threadId: string;
-  subject: string;
-  bodyHtml: string;
-  bodyText: string;
-  /** Confidence that this draft matches the user's style */
-  styleConfidence: number;
-  /** Suggested refinements or notes from the AI */
-  notes: string | null;
+  body: string;
+  subject?: string;
+  confidence: number;
+  reasoning: string;
+  alternatives?: Array<{ original: string; alternative: string }>;
+  tokensUsed: number;
+  suggestedFiles?: SuggestedFileRef[];
 }
 
 /**
  * Options passed when requesting a draft generation.
  */
 export interface DraftOptions {
-  threadId: string;
-  /** Additional instructions or context for the AI */
-  instructions?: string;
-  /** Desired tone override */
-  tone?: "formal" | "casual" | "friendly" | "concise";
-  /** Maximum length in words (approximate) */
-  maxLength?: number;
-  /** Whether to include context from linked files */
-  includeFileContext?: boolean;
+  tone?: string;
+  length?: "short" | "medium" | "long";
+  keyPoints?: string[];
+  includeGreeting?: boolean;
+  includeSignOff?: boolean;
+  additionalInstructions?: string;
+  fileContext?: Array<{ filename: string; snippet: string }>;
 }
 
 /**
@@ -91,10 +88,7 @@ export interface LLMConfig {
   provider: LLMProvider;
   apiKey: string;
   model: string;
-  /** Temperature for generation (0-2) */
   temperature?: number;
-  /** Maximum tokens for completion */
   maxTokens?: number;
-  /** Base URL override for self-hosted or proxy setups */
   baseUrl?: string;
 }

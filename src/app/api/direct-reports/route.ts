@@ -1,34 +1,63 @@
-import { NextRequest, NextResponse } from "next/server";
-
 /**
- * GET /api/direct-reports
- * List all direct reports for the current user.
- *
- * TODO:
- * - Authenticate request
- * - Fetch direct reports from database
- * - Return list with name, email, role, and delegation stats
+ * GET /api/direct-reports  — List direct reports
+ * POST /api/direct-reports — Add a new direct report
  */
-export async function GET(request: NextRequest) {
-  return NextResponse.json(
-    { message: "Not implemented" },
-    { status: 501 }
-  );
+
+import { NextRequest, NextResponse } from "next/server";
+import { getSession } from "@/lib/auth/session";
+import { prisma } from "@/lib/db";
+import { AuthError, ValidationError, formatErrorResponse } from "@/lib/utils/errors";
+
+export async function GET() {
+  try {
+    const session = await getSession();
+    if (!session) throw new AuthError("Not authenticated");
+
+    const reports = await prisma.directReport.findMany({
+      where: { userId: session.userId },
+      orderBy: { name: "asc" },
+    });
+
+    return NextResponse.json({ directReports: reports });
+  } catch (error) {
+    const formatted = formatErrorResponse(error);
+    return NextResponse.json(formatted, { status: formatted.error.statusCode });
+  }
 }
 
-/**
- * POST /api/direct-reports
- * Add a new direct report.
- *
- * TODO:
- * - Authenticate request
- * - Validate input (name, email, role, skills/expertise)
- * - Create direct report record in database
- * - Return created direct report
- */
 export async function POST(request: NextRequest) {
-  return NextResponse.json(
-    { message: "Not implemented" },
-    { status: 501 }
-  );
+  try {
+    const session = await getSession();
+    if (!session) throw new AuthError("Not authenticated");
+
+    const body = await request.json();
+    const { name, email, role, department, description, skills } = body as {
+      name?: string;
+      email?: string;
+      role?: string;
+      department?: string;
+      description?: string;
+      skills?: string[];
+    };
+
+    if (!name?.trim()) throw new ValidationError("name is required");
+    if (!email?.trim()) throw new ValidationError("email is required");
+
+    const report = await prisma.directReport.create({
+      data: {
+        userId: session.userId,
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        role: role?.trim() || null,
+        department: department?.trim() || null,
+        description: description?.trim() || null,
+        skills: skills ?? [],
+      },
+    });
+
+    return NextResponse.json(report, { status: 201 });
+  } catch (error) {
+    const formatted = formatErrorResponse(error);
+    return NextResponse.json(formatted, { status: formatted.error.statusCode });
+  }
 }

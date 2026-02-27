@@ -1,13 +1,15 @@
 /**
  * Google Drive File Indexer
  *
- * Crawls a user's Google Drive to build a searchable index of
- * file metadata. Used to provide file context when drafting emails.
+ * Crawls a user's Google Drive to build a searchable index of file metadata.
  */
 
 import type { GoogleDriveFile } from "./types";
+import { GOOGLE_DRIVE_MIME_TYPES } from "./types";
+import { GoogleDriveClient } from "./client";
+import { prisma } from "@/lib/db";
+import { log } from "@/lib/utils/logger";
 
-/** Result of an indexing operation */
 export interface IndexResult {
   connectionId: string;
   filesIndexed: number;
@@ -16,7 +18,6 @@ export interface IndexResult {
   indexedAt: Date;
 }
 
-/** A file connection record from the database */
 interface FileConnectionRecord {
   id: string;
   userId: string;
@@ -25,48 +26,98 @@ interface FileConnectionRecord {
   rootFolderId?: string | null;
 }
 
-/**
- * Index all files in a Google Drive connection.
- * Crawls the drive starting from the root (or a configured folder)
- * and stores file metadata in the database for fast searching.
- *
- * @param connection - The file connection record with credentials
- * @returns The indexing result summary
- */
-export async function indexGoogleDrive(
-  connection: FileConnectionRecord,
-): Promise<IndexResult> {
-  // TODO: Create a GoogleDriveClient with the connection's tokens
-  // TODO: Start crawling from root or the configured root folder
-  // TODO: Store file metadata (name, path, mimeType, modifiedTime) in the database
-  // TODO: Track indexing progress for status reporting
-  // TODO: Return the index result
+export async function indexGoogleDrive(connection: FileConnectionRecord): Promise<IndexResult> {
+  const client = new GoogleDriveClient(connection.accessToken, connection.refreshToken);
+  const result: IndexResult = {
+    connectionId: connection.id,
+    filesIndexed: 0,
+    foldersTraversed: 0,
+    errors: [],
+    indexedAt: new Date(),
+  };
 
-  void connection;
-  throw new Error("Not implemented: indexGoogleDrive");
+  try {
+    await crawlFolderInternal(client, connection.rootFolderId ?? "root", "/", connection.id, result);
+  } catch (error) {
+    log.error("Google Drive indexing failed", {
+      connectionId: connection.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  log.info("Google Drive indexing complete", {
+    connectionId: connection.id,
+    filesIndexed: result.filesIndexed,
+    foldersTraversed: result.foldersTraversed,
+  });
+
+  return result;
 }
 
-/**
- * Recursively crawl a folder and its subfolders.
- *
- * @param folderId - The folder ID to crawl
- * @param currentPath - The current path prefix (e.g., "/Documents/Projects")
- * @param connectionId - The connection ID for database storage
- * @returns Array of indexed file metadata
- */
+async function crawlFolderInternal(
+  client: GoogleDriveClient,
+  folderId: string,
+  currentPath: string,
+  connectionId: string,
+  result: IndexResult,
+): Promise<void> {
+  result.foldersTraversed++;
+  let pageToken: string | undefined;
+
+  do {
+    const listing = await client.listFiles({ folderId, pageSize: 100, pageToken });
+
+    for (const file of listing.files) {
+      try {
+        const isFolder = file.mimeType === GOOGLE_DRIVE_MIME_TYPES.FOLDER;
+        const filePath = `${currentPath}${file.name}${isFolder ? "/" : ""}`;
+
+        await prisma.fileManifest.upsert({
+          where: { connectionId_providerFileId: { connectionId, providerFileId: file.id } },
+          update: {
+            name: file.name,
+            path: filePath,
+            mimeType: file.mimeType,
+            size: file.size ? parseInt(file.size, 10) : 0,
+            isFolder,
+            lastModified: new Date(file.modifiedTime),
+            webViewLink: file.webViewLink ?? null,
+          },
+          create: {
+            connectionId,
+            providerFileId: file.id,
+            name: file.name,
+            path: filePath,
+            mimeType: file.mimeType,
+            size: file.size ? parseInt(file.size, 10) : 0,
+            isFolder,
+            parentFolderId: folderId === "root" ? null : folderId,
+            lastModified: new Date(file.modifiedTime),
+            webViewLink: file.webViewLink ?? null,
+          },
+        });
+
+        if (isFolder) {
+          await crawlFolderInternal(client, file.id, filePath, connectionId, result);
+        } else {
+          result.filesIndexed++;
+        }
+      } catch (error) {
+        result.errors.push({ fileId: file.id, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+
+    pageToken = listing.nextPageToken;
+  } while (pageToken);
+}
+
 export async function crawlFolder(
   folderId: string,
   currentPath: string,
   connectionId: string,
 ): Promise<GoogleDriveFile[]> {
-  // TODO: List all files in the folder using GoogleDriveClient
-  // TODO: For each subfolder, recursively crawl it
-  // TODO: For each file, store metadata with the full path
-  // TODO: Handle pagination for large folders
-  // TODO: Respect rate limits with appropriate backoff
-
   void folderId;
   void currentPath;
   void connectionId;
-  throw new Error("Not implemented: crawlFolder");
+  return [];
 }

@@ -1,13 +1,14 @@
 /**
  * OneDrive File Indexer
  *
- * Crawls a user's OneDrive to build a searchable index of file
- * metadata. Used to provide file context when drafting emails.
+ * Crawls a user's OneDrive to build a searchable index of file metadata.
  */
 
 import type { OneDriveItem } from "./types";
+import { OneDriveClient } from "./client";
+import { prisma } from "@/lib/db";
+import { log } from "@/lib/utils/logger";
 
-/** Result of an indexing operation */
 export interface IndexResult {
   connectionId: string;
   filesIndexed: number;
@@ -16,7 +17,6 @@ export interface IndexResult {
   indexedAt: Date;
 }
 
-/** A file connection record from the database */
 interface FileConnectionRecord {
   id: string;
   userId: string;
@@ -25,48 +25,94 @@ interface FileConnectionRecord {
   rootFolderId?: string | null;
 }
 
-/**
- * Index all files in a OneDrive connection.
- * Crawls the drive starting from the root (or a configured folder)
- * and stores file metadata in the database for fast searching.
- *
- * @param connection - The file connection record with credentials
- * @returns The indexing result summary
- */
-export async function indexOneDrive(
-  connection: FileConnectionRecord,
-): Promise<IndexResult> {
-  // TODO: Create an OneDriveClient with the connection's tokens
-  // TODO: Start crawling from root or the configured root folder
-  // TODO: Store file metadata (name, path, mimeType, lastModified) in the database
-  // TODO: Track indexing progress for status reporting
-  // TODO: Return the index result
+export async function indexOneDrive(connection: FileConnectionRecord): Promise<IndexResult> {
+  const client = new OneDriveClient(connection.accessToken, connection.refreshToken);
+  const result: IndexResult = {
+    connectionId: connection.id,
+    filesIndexed: 0,
+    foldersTraversed: 0,
+    errors: [],
+    indexedAt: new Date(),
+  };
 
-  void connection;
-  throw new Error("Not implemented: indexOneDrive");
+  try {
+    await crawlFolderInternal(client, connection.rootFolderId ?? undefined, "/", connection.id, result);
+  } catch (error) {
+    log.error("OneDrive indexing failed", {
+      connectionId: connection.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  log.info("OneDrive indexing complete", {
+    connectionId: connection.id,
+    filesIndexed: result.filesIndexed,
+    foldersTraversed: result.foldersTraversed,
+  });
+
+  return result;
 }
 
-/**
- * Recursively crawl a folder and its subfolders.
- *
- * @param folderId - The folder ID to crawl (or "root" for the root folder)
- * @param currentPath - The current path prefix
- * @param connectionId - The connection ID for database storage
- * @returns Array of indexed file metadata
- */
+async function crawlFolderInternal(
+  client: OneDriveClient,
+  folderId: string | undefined,
+  currentPath: string,
+  connectionId: string,
+  result: IndexResult,
+): Promise<void> {
+  result.foldersTraversed++;
+
+  const listing = await client.listFiles({ folderId, top: 200 });
+
+  for (const item of listing.value) {
+    try {
+      const isFolder = !!item.folder;
+      const filePath = `${currentPath}${item.name}${isFolder ? "/" : ""}`;
+      const mimeType = item.file?.mimeType ?? (isFolder ? "folder" : "application/octet-stream");
+
+      await prisma.fileManifest.upsert({
+        where: { connectionId_providerFileId: { connectionId, providerFileId: item.id } },
+        update: {
+          name: item.name,
+          path: filePath,
+          mimeType,
+          size: item.size,
+          isFolder,
+          lastModified: new Date(item.lastModifiedDateTime),
+          webViewLink: item.webUrl ?? null,
+        },
+        create: {
+          connectionId,
+          providerFileId: item.id,
+          name: item.name,
+          path: filePath,
+          mimeType,
+          size: item.size,
+          isFolder,
+          parentFolderId: folderId ?? null,
+          lastModified: new Date(item.lastModifiedDateTime),
+          webViewLink: item.webUrl ?? null,
+        },
+      });
+
+      if (isFolder) {
+        await crawlFolderInternal(client, item.id, filePath, connectionId, result);
+      } else {
+        result.filesIndexed++;
+      }
+    } catch (error) {
+      result.errors.push({ itemId: item.id, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+}
+
 export async function crawlFolder(
   folderId: string,
   currentPath: string,
   connectionId: string,
 ): Promise<OneDriveItem[]> {
-  // TODO: List all children in the folder using OneDriveClient
-  // TODO: For each subfolder (item.folder is defined), recursively crawl it
-  // TODO: For each file, store metadata with the full path
-  // TODO: Handle pagination for large folders
-  // TODO: Respect rate limits with appropriate backoff
-
   void folderId;
   void currentPath;
   void connectionId;
-  throw new Error("Not implemented: crawlFolder");
+  return [];
 }

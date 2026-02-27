@@ -5,6 +5,7 @@
  * Supports GPT-4, GPT-4o, GPT-3.5 Turbo, and other OpenAI models.
  */
 
+import OpenAI from "openai";
 import {
   BaseLLMProvider,
   type LLMMessage,
@@ -12,67 +13,82 @@ import {
   type LLMResponse,
   type LLMProviderConfig,
 } from "./base";
+import { ProviderError } from "@/lib/utils/errors";
 
-/**
- * OpenAI-specific provider implementation.
- * Uses the OpenAI Chat Completions API.
- */
 export class OpenAIProvider extends BaseLLMProvider {
-  private readonly baseUrl: string;
+  private client: OpenAI;
 
   constructor(config: LLMProviderConfig) {
     super(config);
-    this.baseUrl = config.baseUrl ?? "https://api.openai.com/v1";
+    this.client = new OpenAI({
+      apiKey: config.apiKey,
+      baseURL: config.baseUrl ?? undefined,
+    });
   }
 
-  /**
-   * Send a single prompt as a completion request.
-   * Internally wraps it as a single-user-message chat request.
-   */
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
-    // TODO: Import OpenAI SDK or use fetch
-    // TODO: Wrap the prompt in a user message and call this.chat()
-    //
-    // Implementation:
-    //   return this.chat([{ role: "user", content: prompt }], options);
-
-    void prompt;
-    void options;
-    throw new Error("Not implemented: OpenAIProvider.complete");
+    return this.chat([{ role: "user", content: prompt }], options);
   }
 
-  /**
-   * Send a multi-turn chat conversation to the OpenAI Chat Completions API.
-   */
   async chat(
     messages: LLMMessage[],
     options?: LLMOptions,
   ): Promise<LLMResponse> {
-    // TODO: Import OpenAI SDK or use fetch to POST to /chat/completions
-    // TODO: Map LLMMessage[] to OpenAI's message format
-    // TODO: Apply options (maxTokens -> max_tokens, temperature, etc.)
-    // TODO: If jsonMode is true, set response_format: { type: "json_object" }
-    // TODO: Parse the response into LLMResponse format
-    // TODO: Handle rate limiting with exponential backoff
-    //
-    // Implementation outline:
-    //   const response = await fetch(`${this.baseUrl}/chat/completions`, {
-    //     method: "POST",
-    //     headers: {
-    //       "Content-Type": "application/json",
-    //       "Authorization": `Bearer ${this.config.apiKey}`,
-    //     },
-    //     body: JSON.stringify({
-    //       model: this.config.model,
-    //       messages,
-    //       max_tokens: options?.maxTokens,
-    //       temperature: options?.temperature,
-    //       ...
-    //     }),
-    //   });
+    const merged = { ...this.config.defaultOptions, ...options };
 
-    void messages;
-    void options;
-    throw new Error("Not implemented: OpenAIProvider.chat");
+    try {
+      const response = await this.client.chat.completions.create({
+        model: this.config.model,
+        messages: messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+        max_tokens: merged.maxTokens,
+        temperature: merged.temperature,
+        top_p: merged.topP,
+        stop: merged.stopSequences,
+        ...(merged.jsonMode
+          ? { response_format: { type: "json_object" as const } }
+          : {}),
+      });
+
+      const choice = response.choices[0];
+      if (!choice) {
+        throw new ProviderError("OpenAI", "No response choices returned");
+      }
+
+      return {
+        content: choice.message.content ?? "",
+        finishReason: this.mapFinishReason(choice.finish_reason),
+        usage: {
+          promptTokens: response.usage?.prompt_tokens ?? 0,
+          completionTokens: response.usage?.completion_tokens ?? 0,
+          totalTokens: response.usage?.total_tokens ?? 0,
+        },
+        model: response.model,
+      };
+    } catch (error) {
+      if (error instanceof ProviderError) throw error;
+      throw new ProviderError(
+        "OpenAI",
+        error instanceof Error ? error.message : "Unknown error",
+        error instanceof Error ? error : undefined,
+      );
+    }
+  }
+
+  private mapFinishReason(
+    reason: string | null,
+  ): LLMResponse["finishReason"] {
+    switch (reason) {
+      case "stop":
+        return "stop";
+      case "length":
+        return "length";
+      case "content_filter":
+        return "content_filter";
+      default:
+        return "stop";
+    }
   }
 }

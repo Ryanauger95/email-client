@@ -4,6 +4,7 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RecipientInput } from "./recipient-input";
+import { AttachmentPicker, type Attachment } from "./attachment-picker";
 
 export interface ComposeEditorProps {
   initialContent?: string;
@@ -14,13 +15,22 @@ export interface ComposeEditorProps {
     bcc: string[];
     subject: string;
     body: string;
+    attachments?: Attachment[];
   }) => void;
+  /** Externally set body content (e.g. from AI draft) */
+  draftContent?: string;
+  /** Externally managed attachments */
+  attachments?: Attachment[];
+  onAttachmentsChange?: (attachments: Attachment[]) => void;
 }
 
 export function ComposeEditor({
   initialContent = "",
   replyToThread,
   onSend,
+  draftContent,
+  attachments,
+  onAttachmentsChange,
 }: ComposeEditorProps) {
   const [to, setTo] = React.useState<string[]>([]);
   const [cc, setCc] = React.useState<string[]>([]);
@@ -30,10 +40,17 @@ export function ComposeEditor({
   const [showCcBcc, setShowCcBcc] = React.useState(false);
   const [sending, setSending] = React.useState(false);
 
+  // Apply draft content when it changes
+  React.useEffect(() => {
+    if (draftContent) {
+      setBody(draftContent);
+    }
+  }, [draftContent]);
+
   const handleSend = async () => {
     setSending(true);
     try {
-      onSend?.({ to, cc, bcc, subject, body });
+      onSend?.({ to, cc, bcc, subject, body, attachments });
     } finally {
       setSending(false);
     }
@@ -108,13 +125,16 @@ export function ComposeEditor({
           className="h-full w-full resize-none bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
         />
       </div>
-      <div className="flex items-center justify-between border-t p-3">
-        <div className="flex items-center gap-2">
-          {/* Placeholder for toolbar actions (bold, italic, attach, etc.) */}
+      <div className="space-y-2 border-t p-3">
+        <AttachmentPicker
+          attachments={attachments}
+          onAttach={onAttachmentsChange}
+        />
+        <div className="flex items-center justify-end">
+          <Button onClick={handleSend} disabled={sending} size="sm">
+            {sending ? "Sending..." : "Send"}
+          </Button>
         </div>
-        <Button onClick={handleSend} disabled={sending} size="sm">
-          {sending ? "Sending..." : "Send"}
-        </Button>
       </div>
     </div>
   );
